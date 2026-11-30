@@ -1,0 +1,6 @@
+target/
+**/*.rs.bk
+.DS_Store
+.stellar/
+frontend/node_modules/
+frontend/dist/
