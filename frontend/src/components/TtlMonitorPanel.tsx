@@ -1,6 +1,19 @@
-import { Clock, Database, RefreshCw } from "lucide-react";
-import { shortenAddress } from "../lib/penalesContract";
+import { useId } from "react";
+import {
+  ChevronDown,
+  Clock,
+  Database,
+  ExternalLink,
+  RefreshCw,
+} from "lucide-react";
+import {
+  CONTRACT_ID,
+  EXPLORER_CONTRACT_URL,
+  shortenAddress,
+  STELLAR_LAB_URL,
+} from "../lib/penalesContract";
 import type { LiveTtlSnapshot } from "../lib/ttlInspector";
+import { CopyIdButton } from "./CopyIdButton";
 
 interface TtlMonitorPanelProps {
   ttlSnapshot: LiveTtlSnapshot | null;
@@ -13,92 +26,153 @@ export function TtlMonitorPanel({
   isLoading,
   onRefresh,
 }: TtlMonitorPanelProps) {
+  const contractIdDom = useId();
+  const hasRealSnapshot = Boolean(ttlSnapshot && ttlSnapshot.latestLedger > 0);
+  const activeCount = hasRealSnapshot
+    ? ttlSnapshot!.entries.filter((item) => item.active).length
+    : 0;
+
   return (
-    <section
-      className="panel-card ttl-panel"
-      aria-labelledby="ttl-monitor-heading"
-    >
-      <div className="panel-header">
-        <div>
-          <h2 id="ttl-monitor-heading" className="panel-title">
-            <Database size={20} strokeWidth={2.1} aria-hidden="true" />
-            <span>Monitor de TTL en Vivo (Soroban RPC)</span>
-          </h2>
-          <p className="panel-subtitle">
-            Lectura directa de <code>liveUntilLedgerSeq</code> en Testnet
-            {ttlSnapshot
-              ? ` · Ledger actual #${ttlSnapshot.latestLedger.toLocaleString("en-US")} · Jugador: ${shortenAddress(ttlSnapshot.inspectedPlayer)}`
-              : " · Consultando ledgers…"}
-          </p>
+    <details className="ttl-drawer">
+      <summary className="ttl-drawer__summary">
+        <div className="ttl-drawer__title-wrap">
+          <Database size={20} strokeWidth={2.2} aria-hidden="true" />
+          <div>
+            <span className="ttl-drawer__title">
+              Inspector Soroban en Vivo · Arquitectura TTL de 3 Capas
+            </span>
+            <span className="ttl-drawer__meta">
+              {hasRealSnapshot
+                ? `Ledger Testnet #${ttlSnapshot!.latestLedger.toLocaleString("en-US")} · ${activeCount}/4 llaves activas`
+                : isLoading
+                  ? "Consultando liveUntilLedgerSeq en Soroban Testnet RPC…"
+                  : "Abrí para consultar liveUntilLedgerSeq en tiempo real"}
+            </span>
+          </div>
         </div>
 
-        <button
-          type="button"
-          className="btn-secondary-sm"
-          onClick={onRefresh}
-          disabled={isLoading}
-        >
-          <RefreshCw
-            size={15}
-            strokeWidth={2}
-            className={isLoading ? "spin-opt-in" : undefined}
+        <span className="ttl-drawer__toggle-label">
+          <span>Inspeccionar TTL y Contrato</span>
+          <ChevronDown
+            size={18}
+            strokeWidth={2.3}
+            className="ttl-drawer__chevron"
             aria-hidden="true"
           />
-          <span>{isLoading ? "Leyendo…" : "Refrescar TTL"}</span>
-        </button>
-      </div>
+        </span>
+      </summary>
 
-      <div className="ttl-grid">
-        {(ttlSnapshot?.entries ?? []).map((entry) => (
-          <article
-            key={entry.id}
-            className={`ttl-item ttl-item--${entry.tier.toLowerCase()}${
-              entry.active ? " ttl-item--active" : " ttl-item--idle"
-            }`}
-          >
-            <div className="ttl-item__top">
-              <span className={`tier-pill tier-pill--${entry.tier.toLowerCase()}`}>
-                {entry.tier}
-              </span>
-              <span className="ttl-item__duration">
-                <Clock size={13} strokeWidth={2.2} aria-hidden="true" />
-                {entry.humanRemaining}
-              </span>
-            </div>
-
-            <h3 className="ttl-item__key">{entry.keyLabel}</h3>
-
-            <div
-              className="ttl-meter"
-              role="progressbar"
-              aria-valuenow={entry.percentRemaining}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label={`Vida útil restante de ${entry.keyLabel}`}
+      <div className="ttl-drawer__body">
+        <div className="ttl-toolbar">
+          <div className="contract-proof-bar">
+            <span>Contrato Testnet:</span>
+            <span id={contractIdDom} className="sr-only">
+              {CONTRACT_ID}
+            </span>
+            <code>{shortenAddress(CONTRACT_ID, 8, 6)}</code>
+            <CopyIdButton
+              targetId={contractIdDom}
+              ariaLabel="Copiar dirección completa del contrato en Testnet"
+            />
+            <a
+              href={STELLAR_LAB_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="proof-inline-link"
             >
-              <div
-                className="ttl-meter__fill"
-                style={{ width: `${entry.percentRemaining}%` }}
-              />
-            </div>
+              Stellar Lab
+              <ExternalLink size={13} strokeWidth={2.2} aria-hidden="true" />
+            </a>
+            <a
+              href={EXPLORER_CONTRACT_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="proof-inline-link"
+            >
+              Stellar Expert
+              <ExternalLink size={13} strokeWidth={2.2} aria-hidden="true" />
+            </a>
+          </div>
 
-            <div className="ttl-item__numbers">
-              <span>
-                {entry.active
-                  ? `${entry.remainingLedgers.toLocaleString("en-US")} ledgers restantes`
-                  : "0 ledgers (no ocupa espacio en ledger)"}
-              </span>
-              {entry.liveUntilLedger && (
-                <span>
-                  Expira #{entry.liveUntilLedger.toLocaleString("en-US")}
-                </span>
-              )}
-            </div>
+          <button
+            type="button"
+            className="btn-refresh-ttl"
+            onClick={onRefresh}
+            disabled={isLoading}
+          >
+            <RefreshCw
+              size={15}
+              strokeWidth={2.2}
+              className={isLoading ? "spin-icon" : undefined}
+              aria-hidden="true"
+            />
+            <span>{isLoading ? "Consultando…" : "Refrescar Ledgers"}</span>
+          </button>
+        </div>
 
-            <p className="ttl-item__note">{entry.policyNote}</p>
-          </article>
-        ))}
+        {!hasRealSnapshot ? (
+          <p className="ttl-loading-state">
+            {isLoading
+              ? "Consultando entradas reales del ledger en soroban-testnet.stellar.org…"
+              : "Aún no se recibieron datos del nodo Soroban Testnet RPC. Usá 'Refrescar Ledgers' para reintentar."}
+          </p>
+        ) : (
+          <div className="ttl-ledger-rows">
+            {ttlSnapshot!.entries.map((entry) => (
+              <article
+                key={entry.id}
+                className={`ttl-row ttl-row--${entry.tier.toLowerCase()}${
+                  entry.active ? " ttl-row--active" : " ttl-row--idle"
+                }`}
+              >
+                <div className="ttl-row__header">
+                  <h3 className="ttl-row__heading">{entry.keyLabel}</h3>
+                  <div className="ttl-row__badges">
+                    <span
+                      className={`ttl-tier-tag ttl-tier-tag--${entry.tier.toLowerCase()}`}
+                    >
+                      {entry.tier}
+                    </span>
+                    <span className="ttl-row__clock">
+                      <Clock size={13} strokeWidth={2.2} aria-hidden="true" />
+                      {entry.humanRemaining}
+                    </span>
+                  </div>
+                </div>
+
+                <div
+                  className="ttl-bar"
+                  role="progressbar"
+                  aria-valuenow={entry.percentRemaining}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`Vida útil restante de ${entry.keyLabel}`}
+                >
+                  <div
+                    className="ttl-bar__fill"
+                    style={{ width: `${entry.percentRemaining}%` }}
+                  />
+                </div>
+
+                <div className="ttl-row__stats">
+                  <span>
+                    {entry.active
+                      ? `${entry.remainingLedgers.toLocaleString("en-US")} ledgers restantes`
+                      : "0 ledgers (expirada o sin sesión abierta — cero renta)"}
+                  </span>
+                  {entry.liveUntilLedger && (
+                    <span>
+                      Vence en ledger #{entry.liveUntilLedger.toLocaleString("en-US")}
+                    </span>
+                  )}
+                </div>
+
+                <p className="ttl-row__policy">{entry.policyNote}</p>
+              </article>
+            ))}
+          </div>
+        )}
       </div>
-    </section>
+    </details>
   );
 }

@@ -1,4 +1,4 @@
-import { Award, Medal, Trophy } from "lucide-react";
+import { Award, Coins, Medal, Trophy } from "lucide-react";
 import {
   shortenAddress,
   stroopsToXlm,
@@ -19,6 +19,12 @@ interface CareerAndLeaderboardProps {
   career: RawPlayerCareer | null;
   lastRecap: RawLastRecap | null;
   leaderboard: LeaderboardRow[];
+  overviewLoaded: boolean;
+  totalSeries: number | null;
+  totalGoals: number | null;
+  isSeedingPot: boolean;
+  onSeedPot: () => void;
+  onConnectWallet: () => void;
 }
 
 export function CareerAndLeaderboard({
@@ -26,65 +32,68 @@ export function CareerAndLeaderboard({
   career,
   lastRecap,
   leaderboard,
+  overviewLoaded,
+  totalSeries,
+  totalGoals,
+  isSeedingPot,
+  onSeedPot,
+  onConnectWallet,
 }: CareerAndLeaderboardProps) {
   return (
-    <div className="dual-panels">
-      <section className="panel-card" aria-labelledby="career-heading">
-        <div className="panel-header">
-          <div>
-            <h2 id="career-heading" className="panel-title">
-              <Award size={20} strokeWidth={2.1} aria-hidden="true" />
-              <span>Tu Carrera Persistente (120 días TTL)</span>
+    <div className="clubhouse-grid">
+      <section className="clubhouse-ledger" aria-labelledby="career-heading">
+        <div className="section-head">
+          <div className="section-head__title-group">
+            <h2 id="career-heading" className="section-title">
+              <Award size={22} strokeWidth={2.2} aria-hidden="true" />
+              <span>Vitrina del Jugador</span>
             </h2>
-            <p className="panel-subtitle">
+            <p className="section-desc">
               {walletAddress
-                ? `Guardado en Persistent::Career(${shortenAddress(walletAddress)})`
-                : "Conectá tu wallet en Testnet para registrar trofeos y récords propios"}
+                ? `Historial permanente de ${shortenAddress(walletAddress)} renovado a 120 días en cada tanda liquidada.`
+                : "Conectá tu wallet en Testnet para guardar tus goles, trofeos 5/5 Oro y premios XLM."}
             </p>
           </div>
         </div>
 
         {walletAddress && career ? (
           <>
-            <dl className="career-stats-grid">
-              <div className="career-stat-box">
-                <dt>Mejor puntaje</dt>
+            <dl className="career-ledger-list">
+              <div className="career-ledger-row">
+                <dt>Mejor puntaje histórico</dt>
                 <dd>{career.best_score} pts</dd>
               </div>
-              <div className="career-stat-box">
-                <dt>Goles anotados</dt>
+              <div className="career-ledger-row">
+                <dt>Goles oficiales anotados</dt>
                 <dd>{career.total_goals}</dd>
               </div>
-              <div className="career-stat-box">
-                <dt>Tandas ganadas</dt>
+              <div className="career-ledger-row">
+                <dt>Tandas ganadas (3+ goles)</dt>
                 <dd>
-                  {career.series_won} / {career.series_played}
+                  {career.series_won} de {career.series_played}
                 </dd>
               </div>
-              <div className="career-stat-box">
-                <dt>Trofeos 5/5 Oro</dt>
+              <div className="career-ledger-row">
+                <dt>Trofeos 5/5 Oro Perfecto</dt>
                 <dd>{career.perfect_fives}</dd>
               </div>
-              <div className="career-stat-box career-stat-box--wide">
-                <dt>Total ganado del pozo</dt>
+              <div className="career-ledger-row career-ledger-row--highlight">
+                <dt>Premios cobrados del pozo</dt>
                 <dd>{stroopsToXlm(career.total_xlm_won).toFixed(2)} XLM</dd>
               </div>
             </dl>
 
             {lastRecap && (
-              <div className="recap-strip">
-                <div className="recap-strip__head">
-                  <strong>
-                    Última tanda cerrada ({lastRecap.goals}/5 goles ·{" "}
-                    {lastRecap.score} pts)
-                  </strong>
-                  <span>Temporary::Recap (~24h TTL)</span>
-                </div>
-                <div className="recap-pills">
+              <div className="recap-band">
+                <h3 className="recap-band__title">
+                  Última tanda oficial ({lastRecap.goals}/5 goles ·{" "}
+                  {lastRecap.score} pts)
+                </h3>
+                <div className="recap-chips">
                   {lastRecap.kicks.map((k) => (
                     <span
                       key={k.kick_number}
-                      className={`recap-pill recap-pill--${
+                      className={`recap-chip recap-chip--${
                         k.outcome === 0
                           ? "goal"
                           : k.outcome === 2
@@ -96,7 +105,7 @@ export function CareerAndLeaderboard({
                       {k.outcome === 0
                         ? "Gol"
                         : k.outcome === 2
-                          ? "Palo"
+                          ? "Travesaño"
                           : "Atajada"}
                     </span>
                   ))}
@@ -104,56 +113,92 @@ export function CareerAndLeaderboard({
               </div>
             )}
           </>
+        ) : walletAddress ? (
+          <div className="empty-locker">
+            <p>
+              Ya estás conectado, pero aún no has liquidado tu primera tanda
+              oficial en Testnet. Jugá 5 penales en Modo Libre o Modo Pozo para
+              estrenar tu vitrina.
+            </p>
+          </div>
         ) : (
-          <p className="empty-state-copy">
-            Tus goles, tandas perfectas (5/5) y premios en XLM se guardan en
-            almacenamiento <code>persistent()</code> cada vez que liquidás una
-            tanda.
-          </p>
+          <div className="empty-locker">
+            <p>
+              Podés practicar todo lo que querás en Calentamiento arriba, y
+              cuando conectés tu wallet tus récords quedarán grabados en la
+              blockchain por 120 días renovables.
+            </p>
+            <button
+              type="button"
+              className="btn-concrete-action"
+              onClick={onConnectWallet}
+            >
+              Conectar Wallet Testnet
+            </button>
+          </div>
         )}
       </section>
 
-      <section className="panel-card" aria-labelledby="leaderboard-caption">
-        <div className="panel-header">
-          <div>
-            <h2 className="panel-title">
-              <Trophy size={20} strokeWidth={2.1} aria-hidden="true" />
+      <section
+        className="clubhouse-board"
+        aria-labelledby="leaderboard-heading"
+      >
+        <div className="section-head">
+          <div className="section-head__title-group">
+            <h2 id="leaderboard-heading" className="section-title">
+              <Trophy size={22} strokeWidth={2.2} aria-hidden="true" />
               <span>Goleadores Top 5 en Testnet</span>
             </h2>
-            <p className="panel-subtitle">
-              Almacenado en <code>Instance::Board</code> (TTL compartido con el
-              contrato)
+            <p className="section-desc">
+              {overviewLoaded && totalSeries !== null && totalGoals !== null
+                ? `${totalSeries} tandas oficiales registradas · ${totalGoals} goles anotados en cadena.`
+                : "Consultando estadísticas globales en Stellar Soroban Testnet…"}
             </p>
           </div>
+
+          <button
+            type="button"
+            className="btn-sponsor-pot"
+            disabled={isSeedingPot}
+            onClick={onSeedPot}
+          >
+            <Coins size={16} strokeWidth={2.2} aria-hidden="true" />
+            <span>{isSeedingPot ? "Aportando…" : "+5 XLM al Pozo"}</span>
+          </button>
         </div>
 
         <div
           tabIndex={0}
           role="region"
-          aria-labelledby="leaderboard-caption"
-          className="table-wrapper"
+          aria-labelledby="leaderboard-heading"
+          className="table-scroll-region"
         >
-          <table className="leaderboard-table">
-            <caption id="leaderboard-caption" className="sr-only">
-              Tabla de los 5 mejores puntajes en Tanda de Penales CR
+          <table className="stadium-table">
+            <caption className="sr-only">
+              Tabla oficial de los 5 mejores goleadores en Stellar Testnet
             </caption>
             <thead>
               <tr>
                 <th scope="col">Jugador</th>
-                <th scope="col">Mejor puntaje</th>
+                <th scope="col">Puntaje</th>
                 <th scope="col">Goles</th>
-                <th scope="col">Victorias</th>
+                <th scope="col">Ganadas</th>
                 <th scope="col">5/5 Oro</th>
               </tr>
             </thead>
             <tbody>
-              {leaderboard.length === 0 ? (
+              {!overviewLoaded ? (
                 <tr>
-                  <th scope="row">Sin registros aún</th>
-                  <td>0 pts</td>
-                  <td>0</td>
-                  <td>0</td>
-                  <td>0</td>
+                  <td colSpan={5} className="stadium-table__empty">
+                    Cargando tabla de goleadores desde Soroban Testnet RPC…
+                  </td>
+                </tr>
+              ) : leaderboard.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="stadium-table__empty">
+                    Aún no hay goleadores registrados en el Top 5. ¡Liquidá una
+                    tanda oficial para estrenar el marcador!
+                  </td>
                 </tr>
               ) : (
                 leaderboard.map((row, idx) => {
@@ -161,26 +206,26 @@ export function CareerAndLeaderboard({
                   return (
                     <tr
                       key={row.player}
-                      className={isMe ? "row-highlight" : undefined}
+                      className={isMe ? "stadium-table__me" : undefined}
                     >
-                      <th scope="row">
-                        <span className="rank-badge">#{idx + 1}</span>
-                        <code>{shortenAddress(row.player, 6, 5)}</code>
+                      <th scope="row" data-label="Jugador">
+                        <span className="rank-num">#{idx + 1}</span>
+                        <code>{shortenAddress(row.player, 5, 4)}</code>
                         {idx === 0 && (
                           <Medal
-                            size={15}
+                            size={16}
                             strokeWidth={2.2}
-                            className="gold-medal-icon"
+                            className="leader-medal"
                             aria-hidden="true"
                           />
                         )}
                       </th>
-                      <td>
+                      <td data-label="Puntaje">
                         <strong>{row.bestScore} pts</strong>
                       </td>
-                      <td>{row.totalGoals}</td>
-                      <td>{row.seriesWon}</td>
-                      <td>{row.perfectFives}</td>
+                      <td data-label="Goles">{row.totalGoals}</td>
+                      <td data-label="Ganadas">{row.seriesWon}</td>
+                      <td data-label="5/5 Oro">{row.perfectFives}</td>
                     </tr>
                   );
                 })
