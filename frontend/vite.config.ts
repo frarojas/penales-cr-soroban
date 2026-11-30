@@ -11,5 +11,13 @@ export default defineConfig({
   },
   build: {
     target: "esnext",
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          stellar: ["@stellar/stellar-sdk"],
+          wallets: ["@creit-tech/stellar-wallets-kit"],
+        },
+      },
+    },
   },
 });
