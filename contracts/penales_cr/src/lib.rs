@@ -352,3 +352,5 @@ impl PenalesCrContract {
     }
 }
 
+#[cfg(test)]
+mod test;
