@@ -72,6 +72,7 @@ pub struct KickRecord {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ActiveSeries {
     pub player: Address,
+    pub session_key: Address,
     pub with_pot: bool,
     pub entry_paid: i128,
     pub kicks_taken: u32,

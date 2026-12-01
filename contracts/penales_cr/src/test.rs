@@ -16,7 +16,14 @@ use crate::{
     PenalesCrContract, PenalesCrContractClient,
 };
 
-fn setup_game<'a>(env: &'a Env) -> (PenalesCrContractClient<'a>, Address, token::Client<'a>, token::StellarAssetClient<'a>) {
+fn setup_game<'a>(
+    env: &'a Env,
+) -> (
+    PenalesCrContractClient<'a>,
+    Address,
+    token::Client<'a>,
+    token::StellarAssetClient<'a>,
+) {
     env.mock_all_auths();
     let token_admin = Address::generate(env);
     let sac = env.register_stellar_asset_contract_v2(token_admin);
@@ -33,31 +40,26 @@ fn setup_game<'a>(env: &'a Env) -> (PenalesCrContractClient<'a>, Address, token:
 
 #[test]
 fn test_shot_physics_and_payout_math() {
-    // Placed center Panenka when keeper dives left -> 120 pts, streak 1
     let (outcome, pts, streak) = evaluate_shot(Aim::Center, ShotPower::Placed, Aim::Left, 50, 0);
     assert_eq!(outcome, ShotOutcome::Goal);
     assert_eq!(pts, 120);
     assert_eq!(streak, 1);
 
-    // Placed shot saved when keeper guesses right
     let (outcome2, pts2, streak2) = evaluate_shot(Aim::Right, ShotPower::Placed, Aim::Right, 10, 2);
     assert_eq!(outcome2, ShotOutcome::Saved);
     assert_eq!(pts2, 0);
     assert_eq!(streak2, 0);
 
-    // Power shot beats keeper's hands when roll <= 40, carrying streak bonus
     let (outcome3, pts3, streak3) = evaluate_shot(Aim::Left, ShotPower::Power, Aim::Left, 35, 2);
     assert_eq!(outcome3, ShotOutcome::Goal);
     assert_eq!(pts3, 160 + 50);
     assert_eq!(streak3, 3);
 
-    // Power shot hits crossbar when keeper dives wrong way and roll > 85
     let (outcome4, pts4, streak4) = evaluate_shot(Aim::Left, ShotPower::Power, Aim::Right, 92, 1);
     assert_eq!(outcome4, ShotOutcome::Post);
     assert_eq!(pts4, 0);
     assert_eq!(streak4, 0);
 
-    // Payout math caps safely at available pot
     assert_eq!(compute_payout(2, true, 10_000_000, 100_000_000), 0);
     assert_eq!(compute_payout(3, true, 10_000_000, 100_000_000), 10_000_000);
     assert_eq!(compute_payout(4, true, 10_000_000, 100_000_000), 15_000_000);
@@ -70,13 +72,14 @@ fn test_free_play_full_series_and_leaderboard() {
     let env = Env::default();
     let (client, _contract_id, _token, _sac) = setup_game(&env);
     let player_a = Address::generate(&env);
+    let session_a = Address::generate(&env);
     let player_b = Address::generate(&env);
 
-    let series = client.start_series(&player_a, &false);
+    let series = client.start_series(&player_a, &false, &session_a);
     assert_eq!(series.kicks_taken, 0);
+    assert_eq!(series.session_key, session_a);
     assert!(!series.with_pot);
 
-    // Cannot settle before taking all 5 kicks
     let premature = client.try_settle_series(&player_a);
     assert_eq!(premature, Err(Ok(Error::SeriesIncomplete)));
 
@@ -85,7 +88,6 @@ fn test_free_play_full_series_and_leaderboard() {
         assert_eq!(rec.kick_number, i + 1);
     }
 
-    // 6th kick is rejected
     let extra = client.try_kick(&player_a, &0, &0);
     assert_eq!(extra, Err(Ok(Error::SeriesAlreadyComplete)));
 
@@ -95,8 +97,8 @@ fn test_free_play_full_series_and_leaderboard() {
     assert!(client.get_active_series(&player_a).is_none());
     assert!(client.get_last_recap(&player_a).is_some());
 
-    // Second player plays a series too so leaderboard orders both players
-    client.start_series(&player_b, &false);
+    // Direct self-delegation (session_key == player_b) also works for CLI / Lab calls
+    client.start_series(&player_b, &false, &player_b);
     for i in 0..KICKS_PER_SERIES {
         client.kick(&player_b, &((i + 1) % 3), &0);
     }
@@ -114,6 +116,7 @@ fn test_prize_pot_seeding_and_settlement() {
 
     let sponsor = Address::generate(&env);
     let player = Address::generate(&env);
+    let session_key = Address::generate(&env);
 
     token_sac.mint(&sponsor, &100_000_000); // 10 XLM
     token_sac.mint(&player, &50_000_000); // 5 XLM
@@ -122,8 +125,8 @@ fn test_prize_pot_seeding_and_settlement() {
     assert_eq!(pot, 100_000_000);
     assert_eq!(token_client.balance(&contract_id), 100_000_000);
 
-    // Start a Prize-Pot shootout (charges 1 XLM upfront)
-    client.start_series(&player, &true);
+    // Player signs once to pay 1 XLM and delegate kicks + settlement to session_key
+    client.start_series(&player, &true, &session_key);
     assert_eq!(token_client.balance(&player), 40_000_000);
     assert_eq!(client.get_global_state().prize_pot, 110_000_000);
 
@@ -134,6 +137,7 @@ fn test_prize_pot_seeding_and_settlement() {
     let summary = client.settle_series(&player);
     let expected_balance = 40_000_000 + summary.payout;
     assert_eq!(token_client.balance(&player), expected_balance);
+    assert_eq!(token_client.balance(&session_key), 0);
     assert_eq!(
         token_client.balance(&contract_id),
         client.get_global_state().prize_pot
@@ -141,16 +145,51 @@ fn test_prize_pot_seeding_and_settlement() {
 }
 
 #[test]
+fn test_ephemeral_session_key_auth_delegation_and_revocation() {
+    let env = Env::default();
+    let (client, contract_id, _token, _sac) = setup_game(&env);
+    let player = Address::generate(&env);
+    let session_key = Address::generate(&env);
+
+    // start_series requires auth strictly from `player`
+    client.start_series(&player, &false, &session_key);
+    let start_auths = env.auths();
+    assert_eq!(start_auths.len(), 1);
+    assert_eq!(start_auths[0].0, player);
+
+    // Every kick requires auth strictly from the delegated ephemeral `session_key`
+    for _ in 0..KICKS_PER_SERIES {
+        client.kick(&player, &0, &0);
+        let kick_auths = env.auths();
+        assert_eq!(kick_auths.len(), 1);
+        assert_eq!(kick_auths[0].0, session_key);
+    }
+
+    // settle_series is authorized by `session_key` and atomically removes Temporary::Series
+    client.settle_series(&player);
+    let settle_auths = env.auths();
+    assert_eq!(settle_auths.len(), 1);
+    assert_eq!(settle_auths[0].0, session_key);
+
+    env.as_contract(&contract_id, || {
+        assert!(!env
+            .storage()
+            .temporary()
+            .has(&DataKey::Series(player.clone())));
+    });
+}
+
+#[test]
 fn test_tiered_ttl_extensions_and_temporary_vs_persistent_lifetimes() {
     let env = Env::default();
     let (client, contract_id, _token, _sac) = setup_game(&env);
     let player = Address::generate(&env);
+    let session_key = Address::generate(&env);
 
-    // Start series at ledger 100
     env.ledger().with_mut(|li| {
         li.sequence_number = 100;
     });
-    client.start_series(&player, &false);
+    client.start_series(&player, &false, &session_key);
 
     let series_ttl_initial = env.as_contract(&contract_id, || {
         let instance_ttl = env.storage().instance().get_ttl();
@@ -158,14 +197,11 @@ fn test_tiered_ttl_extensions_and_temporary_vs_persistent_lifetimes() {
             .storage()
             .temporary()
             .get_ttl(&DataKey::Series(player.clone()));
-        // Above INSTANCE_TTL_THRESHOLD, extend_ttl is a fee-saving no-op (518,400 - 100 = 518,300)
         assert_eq!(instance_ttl, INSTANCE_TTL_EXTEND - 100);
         assert_eq!(temp_ttl, SERIES_TTL_EXTEND);
         temp_ttl
     });
 
-    // Advance 20,000 ledgers (~1.15 days) so remaining temporary TTL drops below SERIES_TTL_THRESHOLD (17,280),
-    // then take a kick and verify `kick()` extends the temporary TTL back up to SERIES_TTL_EXTEND!
     env.ledger().with_mut(|li| {
         li.sequence_number = 20_100;
     });
@@ -186,14 +222,11 @@ fn test_tiered_ttl_extensions_and_temporary_vs_persistent_lifetimes() {
     });
     assert_eq!(ttl_after_kick, SERIES_TTL_EXTEND);
 
-    // Complete remaining 4 kicks and settle
     for _ in 1..KICKS_PER_SERIES {
         client.kick(&player, &2, &0);
     }
     client.settle_series(&player);
 
-    // Verify ActiveSeries was removed, LastRecap has ~24h temporary TTL,
-    // and PlayerCareer has ~120d persistent TTL (>> temporary TTLs).
     env.as_contract(&contract_id, || {
         assert!(!env
             .storage()
@@ -220,15 +253,16 @@ fn test_forfeit_and_validation_errors() {
     let env = Env::default();
     let (client, _contract_id, _token, _sac) = setup_game(&env);
     let player = Address::generate(&env);
+    let session_key = Address::generate(&env);
 
     assert_eq!(
         client.try_kick(&player, &0, &0),
         Err(Ok(Error::NoActiveSeries))
     );
 
-    client.start_series(&player, &false);
+    client.start_series(&player, &false, &session_key);
     assert_eq!(
-        client.try_start_series(&player, &false),
+        client.try_start_series(&player, &false, &session_key),
         Err(Ok(Error::ActiveSeriesExists))
     );
     assert_eq!(
@@ -240,10 +274,13 @@ fn test_forfeit_and_validation_errors() {
         Err(Ok(Error::InvalidPower))
     );
 
+    // Forfeit requires sovereign player auth and revokes the session key immediately
     client.forfeit_series(&player);
+    let forfeit_auths = env.auths();
+    assert_eq!(forfeit_auths.len(), 1);
+    assert_eq!(forfeit_auths[0].0, player);
     assert!(client.get_active_series(&player).is_none());
 
-    // Can immediately start a new series after forfeiting
-    let restarted = client.start_series(&player, &false);
+    let restarted = client.start_series(&player, &false, &session_key);
     assert_eq!(restarted.kicks_taken, 0);
 }

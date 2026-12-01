@@ -33,6 +33,7 @@ pub struct SeriesStarted {
     #[topic]
     pub player: Address,
     pub with_pot: bool,
+    pub session_key: Address,
 }
 
 #[contractevent]
@@ -110,11 +111,14 @@ impl PenalesCrContract {
     }
 
     /// Starts a new 5-kick penalty shootout stored in `temporary()` storage.
-    /// When `with_pot` is true, transfers `entry_fee` XLM from the player into the prize pot.
+    /// The player signs once to open the match, pay the optional XLM pot entry, and delegate
+    /// kick + settlement execution to an ephemeral `session_key` whose authority automatically
+    /// expires with `Temporary::Series(player)`.
     pub fn start_series(
         env: Env,
         player: Address,
         with_pot: bool,
+        session_key: Address,
     ) -> Result<ActiveSeries, Error> {
         player.require_auth();
         bump_instance(&env);
@@ -147,6 +151,7 @@ impl PenalesCrContract {
 
         let series = ActiveSeries {
             player: player.clone(),
+            session_key: session_key.clone(),
             with_pot,
             entry_paid,
             kicks_taken: 0,
@@ -158,7 +163,12 @@ impl PenalesCrContract {
         };
 
         write_active_series(&env, &series);
-        SeriesStarted { player, with_pot }.publish(&env);
+        SeriesStarted {
+            player,
+            with_pot,
+            session_key,
+        }
+        .publish(&env);
 
         Ok(series)
     }
@@ -179,16 +189,17 @@ impl PenalesCrContract {
     }
 
     /// Takes one penalty kick (`aim`: 0=Left, 1=Center, 2=Right; `power`: 0=Placed, 1=Power).
-    /// Uses `env.prng()` with a deterministic Read-Write footprint and extends the
-    /// `temporary()` TTL of `ActiveSeries` on every kick.
+    /// Authorized by the match's ephemeral `session_key` inside `Temporary::Series(player)`,
+    /// enabling popup-free kicks while preserving deterministic Read-Write footprints and
+    /// extending the `temporary()` TTL on every kick.
     pub fn kick(env: Env, player: Address, aim: u32, power: u32) -> Result<KickRecord, Error> {
-        player.require_auth();
+        let mut series = read_active_series(&env, &player).ok_or(Error::NoActiveSeries)?;
+        series.session_key.require_auth();
         bump_instance(&env);
 
         let aim_zone = Aim::from_u32(aim)?;
         let shot_power = ShotPower::from_u32(power)?;
 
-        let mut series = read_active_series(&env, &player).ok_or(Error::NoActiveSeries)?;
         if series.kicks_taken >= KICKS_PER_SERIES {
             return Err(Error::SeriesAlreadyComplete);
         }
@@ -242,16 +253,17 @@ impl PenalesCrContract {
     }
 
     /// Finalizes a completed 5-kick shootout:
-    /// - Removes `ActiveSeries` from `temporary()` storage.
+    /// - Authorized by `series.session_key` (always pays winnings and career stats strictly to `player`).
+    /// - Removes `ActiveSeries` (and its ephemeral `session_key`) from `temporary()` storage.
     /// - Writes `LastRecap` in `temporary()` storage (~24h TTL).
     /// - Updates `PlayerCareer` in `persistent()` storage (extending TTL to ~120 days).
     /// - Updates Top-5 `Leaderboard` in `instance()` storage (extending shared TTL to ~30 days).
-    /// - Transfers XLM prize from the pot when `with_pot == true` and `goals >= 3`.
+    /// - Transfers XLM prize from the pot strictly to `player` when `with_pot == true` and `goals >= 3`.
     pub fn settle_series(env: Env, player: Address) -> Result<SettleSummary, Error> {
-        player.require_auth();
+        let series = read_active_series(&env, &player).ok_or(Error::NoActiveSeries)?;
+        series.session_key.require_auth();
         bump_instance(&env);
 
-        let series = read_active_series(&env, &player).ok_or(Error::NoActiveSeries)?;
         if series.kicks_taken < KICKS_PER_SERIES {
             return Err(Error::SeriesIncomplete);
         }
