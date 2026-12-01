@@ -24,7 +24,7 @@ Used in desktop and mobile browsers via GitHub Pages (`https://frarojas.github.i
 
 ## Capabilities and Constraints
 
-- **Immutable live Testnet contract:** Must work against the deployed `PenalesCrContract` (`CAYMOYZS6T77QCHFB7XZUUVGMTSGTQBBMPBDDILG3DTMGSUBRPX27E5K`) and Testnet Native XLM SAC (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`) without modifying or redeploying contract entrypoints (`get_global_state`, `get_leaderboard`, `get_player_career`, `get_active_series`, `get_last_recap`, `seed_pot`, `start_series`, `kick`, `settle_series`, `forfeit_series`).
+- **Live Testnet contract with ephemeral Session Keys:** Deployed `PenalesCrContract` (`CATJ4XE7DBNW6WO7R73EV5NP25X2DCMFW3VLDUCPXKXYM7ZLIZQ67HTC`) and Testnet Native XLM SAC (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). `start_series(player, with_pot, session_key)` requires one player wallet signature and delegates popup-free `kick()` + `settle_series()` execution to an ephemeral `session_key` stored inside `Temporary::Series(player)`, which auto-revokes on settlement or TTL expiration (`forfeit_series` always remains sovereign to `player`).
 - **Dual game economy:** `Modo Libre` (`0 XLM` entry for points, trophies, and Top 5 leaderboard) and `Modo Pozo` (`1 XLM` entry paying `1.0x` at 3 goals, `1.5x` at 4 goals, and `50%` of the pot or `2.5x` at 5/5 goals).
 - **Deterministic 3-stage match lifecycle:** Open a 5-kick series (`start_series`), take each of the 5 penalties (`kick` with `aim` `0|1|2` and `power` `0|1`), and settle the completed series (`settle_series`), plus optional `forfeit_series` and `seed_pot` (`+5 XLM`).
 - **Secondary live TTL inspector:** Real `liveUntilLedgerSeq` countdowns for `Temporary::Series` (~48h), `Temporary::Recap` (~24h), `Persistent::Career` (~120d), and `Instance` (~30d) must remain available and verifiable for Bootcamp evaluation, positioned below the fold or in an expandable inspector so the pitch stays center stage.
@@ -37,7 +37,7 @@ Used in desktop and mobile browsers via GitHub Pages (`https://frarojas.github.i
 
 ## Evidence on Hand
 
-- Live Stellar Testnet contract `CAYMOYZS6T77QCHFB7XZUUVGMTSGTQBBMPBDDILG3DTMGSUBRPX27E5K`, funded pot (`seed_pot` tx `1c384a0164022e5e4e8943b51777a754453c6b6dc5862e944eac395e5d649450`), and verified full shootout settlement (`tx 0aacb076faed35656b43fb8c7c80abb7a4355b9b2c90a43215d375338b11d5fd`).
+- Live Stellar Testnet contract `CATJ4XE7DBNW6WO7R73EV5NP25X2DCMFW3VLDUCPXKXYM7ZLIZQ67HTC` (deploy tx `2574e5e279c60201a492066698752e90964f1587d0f0d4cb65fd44d72c4d3c0e`), seeded 15.00 XLM prize pot (`seed_pot` tx `5c70827bc082f35e8b159a9f2e66d970fbf9d5c7c0dc4d2ebfdc634b15909aa3`), and 6/6 passing Rust Soroban unit tests including ephemeral session key delegation & revocation.
 - Live Soroban RPC ledger queries in `frontend/src/lib/ttlInspector.ts` and typed contract transactions in `frontend/src/lib/penalesContract.ts`.
 - All XLM figures are Stellar Testnet assets; no real-money wagering, commercial endorsements, or fabricated player testimonials exist or may be claimed.
 
