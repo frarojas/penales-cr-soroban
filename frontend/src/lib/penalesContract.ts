@@ -2,7 +2,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { contract } from "@stellar/stellar-sdk";
 
 export const CONTRACT_ID =
-  "CAYMOYZS6T77QCHFB7XZUUVGMTSGTQBBMPBDDILG3DTMGSUBRPX27E5K";
+  "CATJ4XE7DBNW6WO7R73EV5NP25X2DCMFW3VLDUCPXKXYM7ZLIZQ67HTC";
 export const NATIVE_XLM_SAC =
   "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 export const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
@@ -31,6 +31,7 @@ export interface RawKickRecord {
 
 export interface RawActiveSeries {
   player: string;
+  session_key: string;
   with_pot: boolean;
   entry_paid: bigint;
   kicks_taken: number;
@@ -95,7 +96,7 @@ interface PenalesContractMethods {
     options?: contract.MethodOptions
   ) => Promise<contract.AssembledTransaction<bigint>>;
   start_series: (
-    args: { player: string; with_pot: boolean },
+    args: { player: string; with_pot: boolean; session_key: string },
     options?: contract.MethodOptions
   ) => Promise<contract.AssembledTransaction<RawActiveSeries>>;
   forfeit_series: (
@@ -147,18 +148,19 @@ export function shortenAddress(address: string, head = 6, tail = 5): string {
 }
 
 const CONTRACT_ERROR_MESSAGES: Record<number, string> = {
-  1: "Ya tenés una tanda activa en curso. Terminá los 5 tiros o descartala para abrir otra.",
+  1: "Ya tenés una tanda activa en curso. Terminá los 5 tiros o abandonala para abrir otra.",
   2: "No hay ninguna tanda activa abierta para tu cuenta.",
-  3: "Ya completaste los 5 tiros de esta tanda. Hacé clic en Liquidar tanda.",
+  3: "Ya completaste los 5 tiros de esta tanda. Hacé clic abajo para liquidar y cobrar.",
   4: "Todavía faltan penales por patear antes de liquidar la tanda.",
-  5: "Elegí un ángulo válido (Izquierda, Centro o Derecha).",
+  5: "Elegí un ángulo válido (Izquierda, Panenka o Derecha).",
   6: "Elegí un estilo de disparo válido (Colocado o Fierrazo).",
   7: "El monto en XLM debe ser mayor que cero.",
 };
 
 function mapContractError(errVal: unknown): Error {
   const raw = String(errVal ?? "");
-  const codeMatch = raw.match(/Error\(Contract,\s*#(\d+)\)/i) || raw.match(/^(\d+)$/);
+  const codeMatch =
+    raw.match(/Error\(Contract,\s*#(\d+)\)/i) || raw.match(/^(\d+)$/);
   if (codeMatch) {
     const code = Number(codeMatch[1]);
     if (CONTRACT_ERROR_MESSAGES[code]) {
@@ -193,6 +195,61 @@ function unwrapContractResult<T>(res: unknown): T {
   return res as T;
 }
 
+// =========================================================
+// Ephemeral Match Session Keypair (Zero-Popup Kicks & Settle)
+// =========================================================
+
+function sessionStorageKey(player: string): string {
+  return `penales_cr_session_v2_${player}`;
+}
+
+export function getStoredSessionKeypair(
+  player: string
+): StellarSdk.Keypair | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const secret = window.localStorage.getItem(sessionStorageKey(player));
+    if (!secret) return null;
+    return StellarSdk.Keypair.fromSecret(secret);
+  } catch {
+    return null;
+  }
+}
+
+export async function getOrCreateFundedSessionKeypair(
+  player: string
+): Promise<StellarSdk.Keypair> {
+  let kp = getStoredSessionKeypair(player);
+  if (!kp) {
+    kp = StellarSdk.Keypair.random();
+    try {
+      window.localStorage.setItem(sessionStorageKey(player), kp.secret());
+    } catch {
+      // Proceed in-memory if localStorage is blocked
+    }
+  }
+
+  const status = await checkAccountFunded(kp.publicKey());
+  if (!status.funded) {
+    await fundTestnetAccount(kp.publicKey());
+  }
+
+  return kp;
+}
+
+export function makeKeypairSigner(kp: StellarSdk.Keypair) {
+  return async (
+    xdr: string
+  ): Promise<{ signedTxXdr: string; signerAddress: string }> => {
+    const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, NETWORK_PASSPHRASE);
+    tx.sign(kp);
+    return {
+      signedTxXdr: tx.toXDR(),
+      signerAddress: kp.publicKey(),
+    };
+  };
+}
+
 async function getClient(
   publicKey?: string,
   signTransaction?: contract.ClientOptions["signTransaction"]
@@ -213,7 +270,8 @@ export async function fetchArenaOverview() {
     client.get_leaderboard(),
   ]);
   const global = unwrapContractResult<RawGlobalStats>(globalTx.result);
-  const leaderboard = unwrapContractResult<RawLeaderboardEntry[]>(boardTx.result) ?? [];
+  const leaderboard =
+    unwrapContractResult<RawLeaderboardEntry[]>(boardTx.result) ?? [];
   return {
     totalSeries: Number(global.total_series),
     totalKicks: Number(global.total_kicks),
@@ -253,13 +311,22 @@ export async function fetchPlayerState(player: string) {
   };
 }
 
+/**
+ * Player signs ONCE with their wallet to open the series, optionally stake 1 XLM,
+ * and authorize an ephemeral `sessionKey` inside `Temporary::Series(player)`.
+ */
 export async function startSeriesTx(
   player: string,
   withPot: boolean,
+  sessionKey: string,
   signTransaction: contract.ClientOptions["signTransaction"]
 ): Promise<{ series: RawActiveSeries; txHash: string }> {
   const client = await getClient(player, signTransaction);
-  const tx = await client.start_series({ player, with_pot: withPot });
+  const tx = await client.start_series({
+    player,
+    with_pot: withPot,
+    session_key: sessionKey,
+  });
   const sent = await tx.signAndSend();
   return {
     series: unwrapContractResult<RawActiveSeries>(sent.result),
@@ -267,13 +334,18 @@ export async function startSeriesTx(
   };
 }
 
+/**
+ * Executes a penalty kick using the delegated ephemeral session keypair (zero wallet popup!)
+ * or falls back to the player's wallet when `session_key === player`.
+ */
 export async function kickPenaltyTx(
   player: string,
   aim: AimZone,
   power: ShotPowerMode,
+  signerPublicKey: string,
   signTransaction: contract.ClientOptions["signTransaction"]
 ): Promise<{ record: RawKickRecord; txHash: string }> {
-  const client = await getClient(player, signTransaction);
+  const client = await getClient(signerPublicKey, signTransaction);
   const tx = await client.kick({ player, aim, power });
   const sent = await tx.signAndSend();
   return {
@@ -282,11 +354,16 @@ export async function kickPenaltyTx(
   };
 }
 
+/**
+ * Settles a completed 5-kick series using the ephemeral session keypair (zero wallet popup!)
+ * while crediting all XLM prizes, trophies, and leaderboard entries strictly to `player`.
+ */
 export async function settleSeriesTx(
   player: string,
+  signerPublicKey: string,
   signTransaction: contract.ClientOptions["signTransaction"]
 ): Promise<{ summary: RawSettleSummary; txHash: string }> {
-  const client = await getClient(player, signTransaction);
+  const client = await getClient(signerPublicKey, signTransaction);
   const tx = await client.settle_series({ player });
   const sent = await tx.signAndSend();
   return {
@@ -329,7 +406,9 @@ export async function fundTestnetAccount(address: string): Promise<void> {
     `https://friendbot.stellar.org?addr=${encodeURIComponent(address)}`
   );
   if (!res.ok) {
-    throw new Error("Friendbot no pudo acreditar XLM de prueba. Intentá de nuevo.");
+    throw new Error(
+      "Friendbot no pudo acreditar XLM de prueba. Intentá de nuevo."
+    );
   }
 }
 

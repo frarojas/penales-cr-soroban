@@ -4,38 +4,14 @@ import type {
   RawKickRecord,
   ShotPowerMode,
 } from "../lib/penalesContract";
-import { playAimTickSound } from "../lib/stadiumAudio";
-
-const BALL_ORIGIN = { x: 560, y: 520 };
-
-const GOAL_TARGETS: Record<
-  AimZone,
-  {
-    x: number;
-    yPlaced: number;
-    yBlast: number;
-    label: string;
-  }
-> = {
-  0: {
-    x: 392,
-    yPlaced: 244,
-    yBlast: 184,
-    label: "Izquierda",
-  },
-  1: {
-    x: 560,
-    yPlaced: 170,
-    yBlast: 158,
-    label: "Panenka",
-  },
-  2: {
-    x: 728,
-    yPlaced: 244,
-    yBlast: 184,
-    label: "Derecha",
-  },
-};
+import {
+  BALL_ORIGIN,
+  GOAL_TARGETS,
+  computeShotFrame,
+  getTotalAnimationMs,
+  type ShotAnimationFrame,
+} from "../lib/shotPhysics";
+import { playAimTickSound, unlockStadiumAudio } from "../lib/stadiumAudio";
 
 function outcomeBannerInfo(
   kick: RawKickRecord
@@ -97,6 +73,8 @@ export interface PitchArenaProps {
   onSelectAim: (aim: AimZone) => void;
   onSelectPower: (power: ShotPowerMode) => void;
   onShoot: (aimOverride?: AimZone, powerOverride?: ShotPowerMode) => void;
+  onShotLaunch?: (kick: RawKickRecord) => void;
+  onShotImpact?: (kick: RawKickRecord) => void;
   isShooting: boolean;
   kicks: RawKickRecord[];
   lastKick: RawKickRecord | null;
@@ -106,6 +84,20 @@ export interface PitchArenaProps {
   statusPrompt: string;
 }
 
+const CROWD_FANS = [
+  -136, -88, -42, 4, 48, 92, 138, 184, 232, 276, 842, 888, 934, 982, 1028, 1074,
+  1120, 1166, 1212, 1258,
+];
+
+const CAMERA_FLASHES = [
+  { x: 112, y: 242, delay: "0s" },
+  { x: 244, y: 230, delay: "1.4s" },
+  { x: 874, y: 236, delay: "0.6s" },
+  { x: 1018, y: 246, delay: "2.1s" },
+  { x: 178, y: 262, delay: "3.0s" },
+  { x: 948, y: 258, delay: "1.1s" },
+];
+
 export function PitchArena({
   canShootNow,
   isWarmupMode,
@@ -114,6 +106,8 @@ export function PitchArena({
   onSelectAim,
   onSelectPower,
   onShoot,
+  onShotLaunch,
+  onShotImpact,
   isShooting,
   lastKick,
   shotSeq,
@@ -123,13 +117,24 @@ export function PitchArena({
 }: PitchArenaProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const lastPreviewZoneRef = useRef<string>("");
+  const onShotLaunchRef = useRef(onShotLaunch);
+  const onShotImpactRef = useRef(onShotImpact);
+  onShotLaunchRef.current = onShotLaunch;
+  onShotImpactRef.current = onShotImpact;
+
   const [dragState, setDragState] = useState<DragVectorState | null>(null);
   const [keyboardAimVisible, setKeyboardAimVisible] = useState(false);
-  const [flightActive, setFlightActive] = useState(false);
+  const [animFrame, setAnimFrame] = useState<ShotAnimationFrame | null>(null);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(max-width: 640px)").matches
       : false
+  );
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
+    () =>
+      typeof window !== "undefined"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        : false
   );
 
   useEffect(() => {
@@ -140,21 +145,59 @@ export function PitchArena({
     };
     setIsCompactViewport(mq.matches);
     mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+
+    const rmq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onRmChange = (ev: MediaQueryListEvent) => {
+      setPrefersReducedMotion(ev.matches);
+    };
+    setPrefersReducedMotion(rmq.matches);
+    rmq.addEventListener("change", onRmChange);
+
+    return () => {
+      mq.removeEventListener("change", onChange);
+      rmq.removeEventListener("change", onRmChange);
+    };
   }, []);
 
+  // 60fps requestAnimationFrame shot physics & impact timeline
   useEffect(() => {
     if (!lastKick || shotSeq === 0) {
-      setFlightActive(false);
+      setAnimFrame(null);
       return;
     }
-    setFlightActive(true);
+
     setKeyboardAimVisible(false);
-    const timer = window.setTimeout(() => {
-      setFlightActive(false);
-    }, 2200);
-    return () => window.clearTimeout(timer);
-  }, [lastKick, shotSeq]);
+    const totalMs = getTotalAnimationMs(lastKick);
+    let startTs: number | null = null;
+    let rafId = 0;
+    let impactFired = false;
+
+    onShotLaunchRef.current?.(lastKick);
+    setAnimFrame(computeShotFrame(lastKick, 0, prefersReducedMotion));
+
+    const tick = (now: number) => {
+      if (startTs === null) startTs = now;
+      const elapsed = Math.max(0, now - startTs);
+      const frame = computeShotFrame(lastKick, elapsed, prefersReducedMotion);
+      setAnimFrame(frame);
+
+      if (!impactFired && frame.phase === "impact") {
+        impactFired = true;
+        onShotImpactRef.current?.(lastKick);
+      }
+
+      if (elapsed < totalMs) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        setAnimFrame(null);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [lastKick, shotSeq, prefersReducedMotion]);
 
   useEffect(() => {
     if (!canShootNow) {
@@ -244,7 +287,6 @@ export function PitchArena({
         projX = BALL_ORIGIN.x - dxFromBall * 1.65;
         projY = BALL_ORIGIN.y - dyFromBall * 2.55;
       } else if (origin.startY > 430) {
-        // Started near the ball: stretch proportionally from the ball along the drag vector
         projX = BALL_ORIGIN.x + (pt.x - origin.startX) * 1.28;
         projY = BALL_ORIGIN.y + (pt.y - origin.startY) * 1.25;
       }
@@ -263,7 +305,6 @@ export function PitchArena({
       );
       const power: ShotPowerMode = powerPct >= 70 ? 1 : 0;
 
-      // Require real pointer drag movement (>= 26 SVG units) AND forward aim into the goal area
       const willShoot = movedDist >= 26 && forwardSpan >= 72;
 
       return {
@@ -283,6 +324,7 @@ export function PitchArena({
   );
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    unlockStadiumAudio();
     if (!canShootNow || isShooting) return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     const pt = toSvgCoords(e.clientX, e.clientY);
@@ -333,18 +375,22 @@ export function PitchArena({
     setDragState(null);
   };
 
+  const isAnimatingShot = Boolean(animFrame && lastKick);
+  const impactLanded = Boolean(
+    animFrame && animFrame.phase === "impact" && lastKick
+  );
   const isDraggingLive = Boolean(dragState?.active && dragState.movedDist >= 8);
   const showAimOverlay =
-    canShootNow && !isShooting && (isDraggingLive || keyboardAimVisible);
+    canShootNow &&
+    !isShooting &&
+    !isAnimatingShot &&
+    (isDraggingLive || keyboardAimVisible);
 
   const activeAim = isDraggingLive ? dragState!.aim : selectedAim;
   const activePower = isDraggingLive ? dragState!.power : selectedPower;
   const lockedZone = GOAL_TARGETS[activeAim];
 
-  // Live continuous endpoint: follows the user's pointer smoothly during drag!
-  const aimEndX = isDraggingLive
-    ? dragState!.pointerX
-    : lockedZone.x;
+  const aimEndX = isDraggingLive ? dragState!.pointerX : lockedZone.x;
   const aimEndY = isDraggingLive
     ? dragState!.pointerY
     : activePower === 1
@@ -364,72 +410,154 @@ export function PitchArena({
   const curveBend =
     activePower === 0
       ? lateralDelta < -40
-        ? -74
+        ? -84
         : lateralDelta > 40
-          ? 74
+          ? 84
           : 0
       : lateralDelta * 0.08;
   const ctrlX = (BALL_ORIGIN.x + aimEndX) / 2 + curveBend;
   const ctrlY =
     activeAim === 1 && activePower === 0
-      ? Math.min(aimEndY - 38, 152)
-      : (BALL_ORIGIN.y + aimEndY) / 2 - (activePower === 1 ? 18 : 52);
+      ? Math.min(aimEndY - 56, 108)
+      : (BALL_ORIGIN.y + aimEndY) / 2 - (activePower === 1 ? 18 : 62);
 
-  const showDive = Boolean(flightActive && lastKick);
-  const keeperDiveClass = showDive
-    ? `keeper-rig--dive-${lastKick!.keeper_dive}`
+  // Banner & celebration sync strictly to the IMPACT frame (when ball reaches net/gloves/bar)!
+  const banner = impactLanded && lastKick ? outcomeBannerInfo(lastKick) : null;
+  const goalCelebration = Boolean(
+    impactLanded && lastKick && lastKick.outcome === 0
+  );
+
+  // Keeper live eye tracking (both horizontal and vertical!)
+  const pupilShiftX = isAnimatingShot
+    ? lastKick!.keeper_dive === 0
+      ? -3.5
+      : lastKick!.keeper_dive === 2
+        ? 3.5
+        : 0
+    : showAimOverlay
+      ? Math.max(-4.2, Math.min(4.2, (aimEndX - 560) / 52))
+      : 0;
+  const pupilShiftY =
+    showAimOverlay && !isAnimatingShot
+      ? Math.max(-2.5, Math.min(2.5, (aimEndY - 240) / 85))
+      : 0;
+
+  const keeperMood = animFrame ? animFrame.keeper.mood : "idle";
+  const keeperIdleClass = isAnimatingShot
+    ? ""
     : isShooting
       ? "keeper-rig--anticipate"
-      : "keeper-rig--idle";
+      : isDraggingLive && activePower === 1
+        ? "keeper-rig--alert"
+        : "keeper-rig--idle";
 
-  const shotTargetZone = lastKick
-    ? GOAL_TARGETS[lastKick.aim as AimZone]
-    : lockedZone;
-  const shotEndX = lastKick ? shotTargetZone.x : BALL_ORIGIN.x;
-  const shotEndY = lastKick
-    ? lastKick.outcome === 2
-      ? 136
-      : lastKick.outcome === 1
-        ? 256
-        : lastKick.power === 1
-          ? shotTargetZone.yBlast
-          : shotTargetZone.yPlaced
-    : BALL_ORIGIN.y;
+  // Ball wind-up squash when dragging hard before release
+  const windupRatio = showAimOverlay ? gaugePct / 100 : 0;
+  const windupScaleX = 1 + windupRatio * 0.065;
+  const windupScaleY = 1 - windupRatio * 0.075;
 
-  const shadowEndY = Math.min(364, shotEndY + 108);
+  // Current ball & shadow transforms (either 60fps physics frame or idle spot)
+  const ballX = animFrame ? animFrame.ballX : BALL_ORIGIN.x;
+  const ballY = animFrame ? animFrame.ballY : BALL_ORIGIN.y;
+  const ballScaleX = animFrame ? animFrame.ballScaleX : windupScaleX;
+  const ballScaleY = animFrame ? animFrame.ballScaleY : windupScaleY;
+  const ballRotDeg = animFrame ? animFrame.ballRotDeg : 0;
+  const ballOpacity = animFrame ? animFrame.ballOpacity : 1;
 
-  const banner = flightActive && lastKick ? outcomeBannerInfo(lastKick) : null;
-  const goalCelebration = Boolean(
-    flightActive && lastKick && lastKick.outcome === 0
-  );
-  const netCornerClass =
-    goalCelebration && lastKick
-      ? `goal-net-group goal-net-group--hit-${lastKick.aim}`
-      : "goal-net-group";
-  const postShake = Boolean(
-    flightActive && lastKick && lastKick.outcome === 2
+  const shadowX = animFrame ? animFrame.shadowX : BALL_ORIGIN.x;
+  const shadowY = animFrame ? animFrame.shadowY : BALL_ORIGIN.y + 30;
+  const shadowScale = animFrame ? animFrame.shadowScale : 1 + windupRatio * 0.05;
+  const shadowOpacity = animFrame ? animFrame.shadowOpacity : 0.42;
+
+  // Render ball behind the front crossbar & posts once it passes into the goal on a GOAL
+  const ballBehindGoalFrame = Boolean(
+    impactLanded && lastKick && lastKick.outcome === 0
   );
 
-  const pupilShiftX =
-    showDive || !showAimOverlay
-      ? 0
-      : activeAim === 0
-        ? -3.4
-        : activeAim === 2
-          ? 3.4
-          : 0;
+  // Net billow transforms driven by damped spring oscillation on goal impact
+  const netTransform =
+    animFrame && animFrame.netRipple.active
+      ? `translate(560, 136) skewX(${animFrame.netRipple.skewDeg.toFixed(2)}) scale(1, ${animFrame.netRipple.scaleY.toFixed(4)}) translate(-560, -136)`
+      : undefined;
+
+  const crossbarTransform =
+    animFrame && Math.abs(animFrame.crossbarShakeY) > 0.05
+      ? `translate(0, ${animFrame.crossbarShakeY.toFixed(2)})`
+      : undefined;
+
+  const stageShakeStyle =
+    animFrame &&
+    (Math.abs(animFrame.screenShakeX) > 0.05 ||
+      Math.abs(animFrame.screenShakeY) > 0.05)
+      ? ({
+          transform: `translate3d(${animFrame.screenShakeX.toFixed(1)}px, ${animFrame.screenShakeY.toFixed(1)}px, 0)`,
+        } as React.CSSProperties)
+      : undefined;
 
   const svgViewBox = isCompactViewport
     ? "284 94 552 470"
     : "0 88 1120 484";
 
   const potBoardLabel =
-    prizePotXlm !== null ? `POZO ${prizePotXlm.toFixed(2)} XLM` : "SOROBAN TESTNET";
+    prizePotXlm !== null
+      ? `POZO ${prizePotXlm.toFixed(2)} XLM`
+      : "SOROBAN TESTNET";
+
+  const renderSoccerBallActor = () => (
+    <g
+      className={
+        !isAnimatingShot && isShooting
+          ? "soccer-ball-actor soccer-ball-actor--charging"
+          : "soccer-ball-actor"
+      }
+      opacity={ballOpacity}
+      transform={`translate(${ballX.toFixed(2)}, ${ballY.toFixed(2)}) scale(${ballScaleX.toFixed(3)}, ${ballScaleY.toFixed(3)}) rotate(${ballRotDeg.toFixed(1)})`}
+    >
+      {/* Fierrazo heat rim aura during flight or full charge */}
+      {((isAnimatingShot && lastKick?.power === 1 && animFrame?.phase === "flight") ||
+        (showAimOverlay && activePower === 1)) && (
+        <circle
+          cx="0"
+          cy="0"
+          r="37"
+          fill="none"
+          stroke="#fb7185"
+          strokeWidth="4"
+          opacity="0.72"
+          className="ball-power-aura"
+        />
+      )}
+      <circle
+        cx="0"
+        cy="0"
+        r="31"
+        fill="url(#ball-shade)"
+        stroke="#0f172a"
+        strokeWidth="4.5"
+      />
+      <polygon
+        points="0,-14 13,-4 8,11 -8,11 -13,-4"
+        fill="#0f172a"
+      />
+      <path
+        d="M 0 -14 L 0 -30 M 13 -4 L 28 -10 M -13 -4 L -28 -10 M 8 11 L 20 24 M -8 11 L -20 24"
+        stroke="#0f172a"
+        strokeWidth="3"
+      />
+      {/* Specular glossy highlight */}
+      <ellipse
+        cx="-10"
+        cy="-11"
+        rx="8"
+        ry="5"
+        transform="rotate(-24 -10 -11)"
+        fill="rgba(255, 255, 255, 0.72)"
+      />
+    </g>
+  );
 
   return (
-    <div
-      className={`flash-stage-wrap${postShake ? " flash-stage-wrap--shake" : ""}`}
-    >
+    <div className="flash-stage-wrap" style={stageShakeStyle}>
       {banner ? (
         <div
           key={`banner-${shotSeq}`}
@@ -494,12 +622,12 @@ export function PitchArena({
           </linearGradient>
 
           <linearGradient id="flood-beam-left" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="rgba(254, 249, 195, 0.36)" />
+            <stop offset="0%" stopColor="rgba(254, 249, 195, 0.38)" />
             <stop offset="100%" stopColor="rgba(254, 249, 195, 0)" />
           </linearGradient>
 
           <linearGradient id="flood-beam-right" x1="1" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="rgba(254, 249, 195, 0.36)" />
+            <stop offset="0%" stopColor="rgba(254, 249, 195, 0.38)" />
             <stop offset="100%" stopColor="rgba(254, 249, 195, 0)" />
           </linearGradient>
 
@@ -517,14 +645,19 @@ export function PitchArena({
             />
           </pattern>
 
-          <radialGradient id="ball-shade" cx="36%" cy="32%" r="68%">
+          <radialGradient id="ball-shade" cx="34%" cy="30%" r="70%">
             <stop offset="0%" stopColor="#ffffff" />
-            <stop offset="72%" stopColor="#f1f5f9" />
+            <stop offset="70%" stopColor="#f1f5f9" />
             <stop offset="100%" stopColor="#cbd5e1" />
+          </radialGradient>
+
+          <radialGradient id="net-impact-glow" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="rgba(250, 204, 21, 0.55)" />
+            <stop offset="100%" stopColor="rgba(250, 204, 21, 0)" />
           </radialGradient>
         </defs>
 
-        {/* 1. Full-Bleed Stadium Sky & Floodlights (extends far above y=0 so letterboxing never reveals turf) */}
+        {/* 1. Full-Bleed Stadium Sky & Dynamic Shimmering Floodlights */}
         <rect
           x="-360"
           y="-280"
@@ -532,14 +665,24 @@ export function PitchArena({
           height="640"
           fill="url(#stadium-sky)"
         />
-        <polygon
-          points="88,96 210,96 500,356 180,356"
-          fill="url(#flood-beam-left)"
-        />
-        <polygon
-          points="910,96 1032,96 940,356 620,356"
-          fill="url(#flood-beam-right)"
-        />
+        <g
+          className={`floodlight-beams${
+            goalCelebration
+              ? " floodlight-beams--celebrate"
+              : isShooting
+                ? " floodlight-beams--tense"
+                : ""
+          }`}
+        >
+          <polygon
+            points="88,96 210,96 500,356 180,356"
+            fill="url(#flood-beam-left)"
+          />
+          <polygon
+            points="910,96 1032,96 940,356 620,356"
+            fill="url(#flood-beam-right)"
+          />
+        </g>
 
         <g stroke="#0f172a" strokeWidth="4">
           <line x1="138" y1="124" x2="122" y2="235" strokeWidth="8" />
@@ -548,7 +691,7 @@ export function PitchArena({
           <rect x="942" y="98" width="76" height="26" rx="6" fill="#fef08a" />
         </g>
 
-        {/* 2. Stadium Grandstands & Cheering Crowd */}
+        {/* 2. Stadium Grandstands, Ambient Camera Flashes & Staggered Cheering Crowd */}
         <path
           d="M -360 226 Q 220 198 560 212 T 1480 222 L 1480 322 L -360 322 Z"
           fill="#0f172a"
@@ -557,39 +700,77 @@ export function PitchArena({
           d="M -360 264 Q 260 246 560 254 T 1480 260 L 1480 324 L -360 324 Z"
           fill="#1e293b"
         />
-        <g
-          className={`crowd-bob${
-            goalCelebration ? " crowd-bob--celebrate" : ""
-          }`}
-        >
-          {[
-            -136, -88, -42, 4, 48, 92, 138, 184, 232, 276, 842, 888, 934, 982,
-            1028, 1074, 1120, 1166, 1212, 1258,
-          ].map((cx, i) => (
-            <g key={cx}>
-              <circle
-                cx={cx}
-                cy={256 + (i % 3) * 8}
-                r="8"
-                fill={
-                  i % 3 === 0
-                    ? "#e11d48"
-                    : i % 3 === 1
-                      ? "#facc15"
-                      : "#f8fafc"
-                }
-              />
-              <rect
-                x={cx - 10}
-                y={266 + (i % 3) * 8}
-                width="20"
-                height="22"
-                rx="6"
-                fill={i % 2 === 0 ? "#1d4ed8" : "#e11d48"}
-              />
+
+        {/* Subtle Stadium Camera Flashes in the Stands (outer g positions, inner g scales cleanly) */}
+        <g aria-hidden="true">
+          {CAMERA_FLASHES.map((fl, idx) => (
+            <g key={idx} transform={`translate(${fl.x}, ${fl.y})`}>
+              <g
+                className={`stadium-cam-flash${
+                  goalCelebration ? " stadium-cam-flash--fast" : ""
+                }`}
+                style={{ animationDelay: fl.delay }}
+              >
+                <circle r="4.5" fill="#ffffff" />
+                <path
+                  d="M -10 0 L 10 0 M 0 -10 L 0 10"
+                  stroke="#fef08a"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </g>
             </g>
           ))}
         </g>
+
+        {/* Three Staggered Crowd Wave Groups */}
+        {[0, 1, 2].map((waveGroup) => (
+          <g
+            key={waveGroup}
+            className={`crowd-wave crowd-wave--${waveGroup}${
+              goalCelebration ? " crowd-wave--celebrate" : ""
+            }`}
+          >
+            {CROWD_FANS.filter((_, idx) => idx % 3 === waveGroup).map(
+              (cx, i) => {
+                const fanIndex = i * 3 + waveGroup;
+                return (
+                  <g key={cx}>
+                    <circle
+                      cx={cx}
+                      cy={256 + waveGroup * 8}
+                      r="8"
+                      fill={
+                        fanIndex % 3 === 0
+                          ? "#e11d48"
+                          : fanIndex % 3 === 1
+                            ? "#facc15"
+                            : "#f8fafc"
+                      }
+                    />
+                    <rect
+                      x={cx - 10}
+                      y={266 + waveGroup * 8}
+                      width="20"
+                      height="22"
+                      rx="6"
+                      fill={fanIndex % 2 === 0 ? "#1d4ed8" : "#e11d48"}
+                    />
+                    {/* Raised cheering arms on goal celebration */}
+                    {goalCelebration && (
+                      <path
+                        d={`M ${cx - 10} ${272 + waveGroup * 8} L ${cx - 16} ${254 + waveGroup * 8} M ${cx + 10} ${272 + waveGroup * 8} L ${cx + 16} ${254 + waveGroup * 8}`}
+                        stroke={fanIndex % 2 === 0 ? "#1d4ed8" : "#e11d48"}
+                        strokeWidth="4.5"
+                        strokeLinecap="round"
+                      />
+                    )}
+                  </g>
+                );
+              }
+            )}
+          </g>
+        ))}
 
         {/* 3. Perimeter LED Stadium Boards */}
         <rect
@@ -597,9 +778,10 @@ export function PitchArena({
           y="320"
           width="1840"
           height="36"
-          fill="#e11d48"
+          fill={goalCelebration ? "#1ca650" : "#e11d48"}
           stroke="#0f172a"
           strokeWidth="3"
+          className="led-perimeter-board"
         />
         <g
           fontFamily="Barlow Condensed, sans-serif"
@@ -608,14 +790,14 @@ export function PitchArena({
           letterSpacing="1.2"
         >
           <text x="150" y="345" textAnchor="middle" fill="#ffffff">
-            TANDA DE PENALES CR
+            {goalCelebration ? "¡GOOOOL DE LA SELE!" : "TANDA DE PENALES CR"}
           </text>
           <text x="970" y="345" textAnchor="middle" fill="#facc15">
-            {potBoardLabel}
+            {goalCelebration ? "¡PURA VIDA GOLAZO!" : potBoardLabel}
           </text>
         </g>
 
-        {/* 4. 2.5D Perspective Mowed Emerald Turf (extends far below y=564 so mobile vertical fill stays mowed grass) */}
+        {/* 4. 2.5D Perspective Mowed Emerald Turf */}
         <rect x="-360" y="356" width="1840" height="580" fill="#1ca650" />
         <polygon points="-360,356 -70,356 -320,920 -360,920" fill="#15843f" />
         <polygon points="40,356 205,356 -15,920 -320,920" fill="#15843f" />
@@ -645,8 +827,8 @@ export function PitchArena({
           strokeWidth="3"
         />
 
-        {/* 5. Deep 3D Trapezoidal Goal Netting with Directional Corner Ripple */}
-        <g className={netCornerClass}>
+        {/* 5. Deep 3D Trapezoidal Goal Netting with Physics-Driven Damped Ripple */}
+        <g transform={netTransform}>
           <polygon
             points="300,136 820,136 778,176 342,176"
             fill="rgba(255, 255, 255, 0.16)"
@@ -681,30 +863,57 @@ export function PitchArena({
             strokeWidth="5"
             strokeLinejoin="round"
           />
+          {/* Localized glowing net bulge right where the ball slams the mesh */}
+          {animFrame && animFrame.netRipple.active && (
+            <circle
+              cx={animFrame.netRipple.bulgeX}
+              cy={animFrame.netRipple.bulgeY}
+              r={36 + Math.abs(animFrame.netRipple.intensity) * 34}
+              fill="url(#net-impact-glow)"
+              opacity={Math.min(1, Math.abs(animFrame.netRipple.intensity) * 2.2)}
+            />
+          )}
         </g>
 
-        {/* Front Cylindrical Goalposts & Crossbar */}
-        <path
-          d="M 300 358 L 300 136 L 820 136 L 820 358"
-          fill="none"
-          stroke="#0f172a"
-          strokeWidth="20"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M 300 358 L 300 136 L 820 136 L 820 358"
-          fill="none"
-          stroke="#ffffff"
-          strokeWidth="13"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {/* Ball renders INSIDE the goal behind the white posts once a GOAL crosses the line! */}
+        {ballBehindGoalFrame && (
+          <>
+            <ellipse
+              cx={shadowX}
+              cy={shadowY}
+              rx={34 * shadowScale}
+              ry={10 * shadowScale}
+              fill="rgba(15, 23, 42, 0.45)"
+              opacity={shadowOpacity}
+            />
+            {renderSoccerBallActor()}
+          </>
+        )}
 
-        {/* 6. Goal Zone Markers (only shown when player can shoot; lock highlights during active drag/keyboard aim) */}
+        {/* Front Cylindrical Goalposts & Crossbar (shudders on crossbar clang!) */}
+        <g transform={crossbarTransform}>
+          <path
+            d="M 300 358 L 300 136 L 820 136 L 820 358"
+            fill="none"
+            stroke="#0f172a"
+            strokeWidth="20"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M 300 358 L 300 136 L 820 136 L 820 358"
+            fill="none"
+            stroke="#ffffff"
+            strokeWidth="13"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>
+
+        {/* 6. Goal Zone Markers (subtle target guides when ready to shoot) */}
         {canShootNow &&
           !isShooting &&
-          !showDive &&
+          !isAnimatingShot &&
           ([0, 1, 2] as AimZone[]).map((zone) => {
             const info = GOAL_TARGETS[zone];
             const cy =
@@ -713,7 +922,12 @@ export function PitchArena({
                 : info.yPlaced;
             const isLocked = showAimOverlay && activeAim === zone;
             return (
-              <g key={zone} className="goal-zone-ring">
+              <g
+                key={zone}
+                className={`goal-zone-ring${
+                  isLocked ? " goal-zone-ring--locked" : ""
+                }`}
+              >
                 <circle
                   cx={info.x}
                   cy={cy}
@@ -721,8 +935,8 @@ export function PitchArena({
                   fill={
                     isLocked
                       ? activePower === 1
-                        ? "rgba(225, 29, 72, 0.34)"
-                        : "rgba(250, 204, 21, 0.28)"
+                        ? "rgba(225, 29, 72, 0.36)"
+                        : "rgba(250, 204, 21, 0.3)"
                       : "rgba(15, 23, 42, 0.22)"
                   }
                   stroke={
@@ -753,18 +967,40 @@ export function PitchArena({
             );
           })}
 
-        {/* 7. Expressive Articulated Goalkeeper */}
+        {/* 7. Expressive Articulated Goalkeeper + Turf Slide Dust */}
         <ellipse
-          className={`keeper-shadow${
-            showDive ? ` keeper-shadow--dive-${lastKick!.keeper_dive}` : ""
-          }`}
-          cx="560"
+          cx={560 + (animFrame ? animFrame.keeper.shadowTx : 0)}
           cy="362"
-          rx="58"
+          rx={58 * (animFrame ? animFrame.keeper.shadowScaleX : 1)}
           ry="11"
-          fill="rgba(15, 23, 42, 0.38)"
+          fill="rgba(15, 23, 42, 0.42)"
+          opacity={animFrame ? animFrame.keeper.shadowOpacity : 0.38}
         />
-        <g className={`keeper-rig ${keeperDiveClass}`}>
+
+        {/* Keeper Landing Turf Dust Cloud */}
+        {animFrame && animFrame.keeper.dustOpacity > 0.02 && (
+          <g
+            transform={`translate(${animFrame.keeper.dustX.toFixed(1)}, ${animFrame.keeper.dustY.toFixed(1)}) scale(${animFrame.keeper.dustScale.toFixed(2)})`}
+            opacity={animFrame.keeper.dustOpacity}
+            aria-hidden="true"
+          >
+            <circle cx="-16" cy="0" r="14" fill="rgba(220, 252, 231, 0.72)" />
+            <circle cx="4" cy="-6" r="18" fill="rgba(255, 255, 255, 0.65)" />
+            <circle cx="20" cy="2" r="12" fill="rgba(187, 247, 208, 0.72)" />
+          </g>
+        )}
+
+        {/* Outer <g> drives 60fps SVG dive transform in pure root SVG coords (no CSS transform-box conflict!);
+            Inner <g> drives idle/alert CSS animations when not diving. */}
+        <g
+          transform={
+            animFrame
+              ? `translate(${(560 + animFrame.keeper.tx).toFixed(2)}, ${(286 + animFrame.keeper.ty).toFixed(2)}) rotate(${animFrame.keeper.rotDeg.toFixed(2)}) scale(${animFrame.keeper.scaleX.toFixed(3)}, ${animFrame.keeper.scaleY.toFixed(3)}) translate(-560, -286)`
+              : undefined
+          }
+        >
+          <g className={keeperIdleClass ? `keeper-rig ${keeperIdleClass}` : undefined}>
+          {/* Legs & Cleats */}
           <path
             d="M 542 308 L 528 354 M 578 308 L 592 354"
             stroke="#f8fafc"
@@ -780,6 +1016,7 @@ export function PitchArena({
           <ellipse cx="524" cy="356" rx="12" ry="6" fill="#0f172a" />
           <ellipse cx="596" cy="356" rx="12" ry="6" fill="#0f172a" />
 
+          {/* Keeper Jersey #1 */}
           <rect
             x="524"
             y="240"
@@ -808,7 +1045,14 @@ export function PitchArena({
           </text>
 
           {/* Articulated Left Arm & Glove */}
-          <g className="keeper-arm keeper-arm--left">
+          <g
+            className="keeper-arm keeper-arm--left"
+            transform={
+              animFrame
+                ? `translate(526, 256) rotate(${animFrame.keeper.leftArmDeg.toFixed(1)}) scale(${animFrame.keeper.leftArmScale.toFixed(2)}, 1) translate(-526, -256)`
+                : undefined
+            }
+          >
             <path
               d="M 526 256 Q 488 244 462 224"
               fill="none"
@@ -833,7 +1077,14 @@ export function PitchArena({
           </g>
 
           {/* Articulated Right Arm & Glove */}
-          <g className="keeper-arm keeper-arm--right">
+          <g
+            className="keeper-arm keeper-arm--right"
+            transform={
+              animFrame
+                ? `translate(594, 256) rotate(${animFrame.keeper.rightArmDeg.toFixed(1)}) scale(${animFrame.keeper.rightArmScale.toFixed(2)}, 1) translate(-594, -256)`
+                : undefined
+            }
+          >
             <path
               d="M 594 256 Q 632 244 658 224"
               fill="none"
@@ -857,6 +1108,7 @@ export function PitchArena({
             </g>
           </g>
 
+          {/* Head, Headband & Expressive Eyes / Mouth */}
           <circle
             cx="560"
             cy="210"
@@ -881,59 +1133,178 @@ export function PitchArena({
             stroke="#0f172a"
             strokeWidth="2"
           />
-          <circle cx={551 + pupilShiftX} cy="212" r="3.6" fill="#0f172a" />
-          <circle cx={569 + pupilShiftX} cy="212" r="3.6" fill="#0f172a" />
-          <path
-            d={
-              showAimOverlay && activePower === 1
-                ? "M 552 224 Q 560 220 568 224"
-                : "M 552 223 Q 560 228 568 223"
-            }
-            fill="none"
-            stroke="#0f172a"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          {showAimOverlay && activePower === 1 && !showDive && (
+
+          {/* Eyes (react to mood: shocked X/wide on goal, triumphant arcs on save, tracking pupils otherwise) */}
+          {keeperMood === "saved" ? (
+            <>
+              <path
+                d="M 545 212 Q 551 206 557 212"
+                fill="none"
+                stroke="#0f172a"
+                strokeWidth="3.4"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 563 212 Q 569 206 575 212"
+                fill="none"
+                stroke="#0f172a"
+                strokeWidth="3.4"
+                strokeLinecap="round"
+              />
+            </>
+          ) : keeperMood === "conceded" ? (
+            <>
+              <circle
+                cx="551"
+                cy="212"
+                r="5.2"
+                fill="#ffffff"
+                stroke="#0f172a"
+                strokeWidth="2.2"
+              />
+              <circle cx="551" cy="212" r="2.1" fill="#0f172a" />
+              <circle
+                cx="569"
+                cy="212"
+                r="5.2"
+                fill="#ffffff"
+                stroke="#0f172a"
+                strokeWidth="2.2"
+              />
+              <circle cx="569" cy="212" r="2.1" fill="#0f172a" />
+            </>
+          ) : (
+            <>
+              <circle
+                cx={551 + pupilShiftX}
+                cy={212 + pupilShiftY}
+                r="3.8"
+                fill="#0f172a"
+              />
+              <circle
+                cx={569 + pupilShiftX}
+                cy={212 + pupilShiftY}
+                r="3.8"
+                fill="#0f172a"
+              />
+              {/* Focused brows when charging Fierrazo */}
+              {showAimOverlay && activePower === 1 && (
+                <path
+                  d="M 544 205 L 556 208 M 576 205 L 564 208"
+                  stroke="#0f172a"
+                  strokeWidth="2.6"
+                  strokeLinecap="round"
+                />
+              )}
+            </>
+          )}
+
+          {/* Expressive Mouth */}
+          {keeperMood === "saved" ? (
             <path
-              d="M 592 196 C 596 204 596 210 592 212 C 588 210 588 204 592 196 Z"
+              d="M 549 221 Q 560 232 571 221 Z"
+              fill="#ffffff"
+              stroke="#0f172a"
+              strokeWidth="2.8"
+              strokeLinejoin="round"
+            />
+          ) : keeperMood === "conceded" ? (
+            <ellipse
+              cx="560"
+              cy="224"
+              rx="6"
+              ry="5"
+              fill="#0f172a"
+            />
+          ) : (
+            <path
+              d={
+                showAimOverlay && activePower === 1
+                  ? "M 551 225 Q 560 220 569 225"
+                  : "M 552 223 Q 560 228 568 223"
+              }
+              fill="none"
+              stroke="#0f172a"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+          )}
+
+          {/* Animated nervous sweat drop when charging Fierrazo */}
+          {showAimOverlay && activePower === 1 && !isAnimatingShot && (
+            <path
+              className="keeper-sweat-drop"
+              d="M 592 195 C 596 203 596 209 592 211 C 588 209 588 203 592 195 Z"
               fill="#38bdf8"
               stroke="#0f172a"
               strokeWidth="2"
             />
           )}
+          </g>
         </g>
 
-        {/* 8. Continuous Pointer-Stretched Trajectory & Live Crosshair (hidden when idle!) */}
-        {showAimOverlay && !showDive && (
+        {/* 8. Continuous Pointer-Stretched Trajectory & Spinning Reticle */}
+        {showAimOverlay && !isAnimatingShot && (
           <g className="trajectory-preview">
             <path
               d={`M ${BALL_ORIGIN.x} ${BALL_ORIGIN.y} Q ${ctrlX} ${ctrlY} ${aimEndX} ${aimEndY}`}
               fill="none"
+              stroke="rgba(15, 23, 42, 0.45)"
+              strokeWidth={activePower === 1 ? 12 : 10}
+              strokeLinecap="round"
+            />
+            <path
+              className={`trajectory-arc${
+                activePower === 1 ? " trajectory-arc--blast" : ""
+              }`}
+              d={`M ${BALL_ORIGIN.x} ${BALL_ORIGIN.y} Q ${ctrlX} ${ctrlY} ${aimEndX} ${aimEndY}`}
+              fill="none"
               stroke={activePower === 1 ? "#fb7185" : "#facc15"}
               strokeWidth={activePower === 1 ? 8 : 6.5}
-              strokeDasharray={activePower === 1 ? "18 8" : "12 10"}
+              strokeDasharray={activePower === 1 ? "18 10" : "12 10"}
               strokeLinecap="round"
             />
             <g transform={`translate(${aimEndX}, ${aimEndY})`}>
               <circle
-                r="18"
+                className="reticle-spin-ring"
+                r="24"
+                fill="none"
+                stroke={activePower === 1 ? "#fb7185" : "#facc15"}
+                strokeWidth="3"
+                strokeDasharray="10 8"
+              />
+              <circle
+                r="16"
                 fill={
                   activePower === 1
-                    ? "rgba(225, 29, 72, 0.45)"
-                    : "rgba(250, 204, 21, 0.4)"
+                    ? "rgba(225, 29, 72, 0.48)"
+                    : "rgba(250, 204, 21, 0.42)"
                 }
                 stroke="#ffffff"
                 strokeWidth="3"
               />
-              <line x1="-11" y1="0" x2="11" y2="0" stroke="#ffffff" strokeWidth="2.5" />
-              <line x1="0" y1="-11" x2="0" y2="11" stroke="#ffffff" strokeWidth="2.5" />
+              <line
+                x1="-10"
+                y1="0"
+                x2="10"
+                y2="0"
+                stroke="#ffffff"
+                strokeWidth="2.5"
+              />
+              <line
+                x1="0"
+                y1="-10"
+                x2="0"
+                y2="10"
+                stroke="#ffffff"
+                strokeWidth="2.5"
+              />
             </g>
           </g>
         )}
 
-        {/* Live Power Gauge beside Ball (appears dynamically when aiming/dragging) */}
-        {showAimOverlay && !showDive && (
+        {/* Live Power Gauge beside Ball */}
+        {showAimOverlay && !isAnimatingShot && (
           <g transform="translate(622, 486)" aria-hidden="true">
             <rect
               x="0"
@@ -942,7 +1313,11 @@ export function PitchArena({
               height="54"
               rx="14"
               fill="rgba(15, 23, 42, 0.88)"
-              stroke="rgba(255, 255, 255, 0.45)"
+              stroke={
+                activePower === 1
+                  ? "#fb7185"
+                  : "rgba(255, 255, 255, 0.45)"
+              }
               strokeWidth="2"
             />
             <text
@@ -978,7 +1353,7 @@ export function PitchArena({
         )}
 
         {/* Idle Drag-Up Invitation Arrow right above the Ball */}
-        {canShootNow && !isShooting && !showDive && !showAimOverlay && (
+        {canShootNow && !isShooting && !isAnimatingShot && !showAimOverlay && (
           <g className="drag-hint-cue" aria-hidden="true">
             <circle
               cx={BALL_ORIGIN.x}
@@ -990,14 +1365,16 @@ export function PitchArena({
               strokeDasharray="8 6"
               className="ball-invite-ring"
             />
-            <path
-              d="M 560 468 L 560 426 M 548 438 L 560 424 L 572 438"
-              fill="none"
-              stroke="#facc15"
-              strokeWidth="4.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+            <g className="drag-hint-arrow">
+              <path
+                d="M 560 468 L 560 426 M 548 438 L 560 424 L 572 438"
+                fill="none"
+                stroke="#facc15"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
             <rect
               x="442"
               y="390"
@@ -1030,86 +1407,193 @@ export function PitchArena({
           fill="rgba(255, 255, 255, 0.72)"
         />
 
-        {/* Turf Strike Divot Sparks when Shot Launches */}
-        {showDive && (
-          <g className="turf-sparks" aria-hidden="true">
-            <path
-              d="M 536 538 L 520 524 M 560 542 L 560 526 M 584 538 L 600 524"
-              stroke="#bbf7d0"
-              strokeWidth="3.5"
-              strokeLinecap="round"
+        {/* Dynamic Turf Divot & Flying Grass Blades right on Strike */}
+        {animFrame && animFrame.divotProgress < 1 && (
+          <g
+            opacity={1 - animFrame.divotProgress}
+            aria-hidden="true"
+          >
+            <ellipse
+              cx={BALL_ORIGIN.x}
+              cy={BALL_ORIGIN.y + 26}
+              rx={16 + animFrame.divotProgress * 34}
+              ry={6 + animFrame.divotProgress * 12}
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.75)"
+              strokeWidth="3"
             />
-          </g>
-        )}
-
-        {/* 9. Synchronized Animated Ground Shadow + 3D Flying Soccer Ball */}
-        <ellipse
-          cx={BALL_ORIGIN.x}
-          cy={BALL_ORIGIN.y + 30}
-          rx="34"
-          ry="10"
-          fill="rgba(15, 23, 42, 0.42)"
-          className={`ball-ground-shadow${
-            showDive ? " ball-ground-shadow--flying" : ""
-          }`}
-          style={
-            showDive
-              ? ({
-                  "--shot-dx": `${shotEndX - BALL_ORIGIN.x}px`,
-                  "--shadow-dy": `${shadowEndY - (BALL_ORIGIN.y + 30)}px`,
-                } as React.CSSProperties)
-              : undefined
-          }
-        />
-
-        <g
-          className={`soccer-ball-actor${
-            isShooting ? " soccer-ball-actor--charging" : ""
-          }${showDive ? " soccer-ball-actor--flying" : ""}`}
-          style={
-            showDive
-              ? ({
-                  "--shot-dx": `${shotEndX - BALL_ORIGIN.x}px`,
-                  "--shot-dy": `${shotEndY - BALL_ORIGIN.y}px`,
-                } as React.CSSProperties)
-              : undefined
-          }
-        >
-          <circle
-            cx={BALL_ORIGIN.x}
-            cy={BALL_ORIGIN.y}
-            r="31"
-            fill="url(#ball-shade)"
-            stroke="#0f172a"
-            strokeWidth="4.5"
-          />
-          <polygon
-            points={`${BALL_ORIGIN.x},${BALL_ORIGIN.y - 14} ${BALL_ORIGIN.x + 13},${BALL_ORIGIN.y - 4} ${BALL_ORIGIN.x + 8},${BALL_ORIGIN.y + 11} ${BALL_ORIGIN.x - 8},${BALL_ORIGIN.y + 11} ${BALL_ORIGIN.x - 13},${BALL_ORIGIN.y - 4}`}
-            fill="#0f172a"
-          />
-          <path
-            d={`M ${BALL_ORIGIN.x} ${BALL_ORIGIN.y - 14} L ${BALL_ORIGIN.x} ${BALL_ORIGIN.y - 30} M ${BALL_ORIGIN.x + 13} ${BALL_ORIGIN.y - 4} L ${BALL_ORIGIN.x + 28} ${BALL_ORIGIN.y - 10} M ${BALL_ORIGIN.x - 13} ${BALL_ORIGIN.y - 4} L ${BALL_ORIGIN.x - 28} ${BALL_ORIGIN.y - 10} M ${BALL_ORIGIN.x + 8} ${BALL_ORIGIN.y + 11} L ${BALL_ORIGIN.x + 20} ${BALL_ORIGIN.y + 24} M ${BALL_ORIGIN.x - 8} ${BALL_ORIGIN.y + 11} L ${BALL_ORIGIN.x - 20} ${BALL_ORIGIN.y + 24}`}
-            stroke="#0f172a"
-            strokeWidth="3"
-          />
-        </g>
-
-        {goalCelebration && (
-          <g className="goal-sparks" aria-hidden="true">
             {[
-              { x: shotEndX - 52, y: shotEndY - 34, c: "#facc15" },
-              { x: shotEndX + 56, y: shotEndY - 28, c: "#22c55e" },
-              { x: shotEndX - 38, y: shotEndY + 36, c: "#ffffff" },
-              { x: shotEndX + 44, y: shotEndY + 32, c: "#fb7185" },
-              { x: shotEndX, y: shotEndY - 54, c: "#facc15" },
-            ].map((sp, idx) => (
-              <circle key={idx} cx={sp.x} cy={sp.y} r="7" fill={sp.c} />
+              { dx: -44, dy: -28, c: "#bbf7d0" },
+              { dx: -18, dy: -42, c: "#4ade80" },
+              { dx: 18, dy: -40, c: "#bbf7d0" },
+              { dx: 44, dy: -26, c: "#4ade80" },
+              { dx: 0, dy: -48, c: "#ffffff" },
+            ].map((blade, i) => (
+              <circle
+                key={i}
+                cx={BALL_ORIGIN.x + blade.dx * animFrame.divotProgress}
+                cy={
+                  BALL_ORIGIN.y +
+                  24 +
+                  blade.dy * animFrame.divotProgress +
+                  22 * animFrame.divotProgress * animFrame.divotProgress
+                }
+                r={4.2 * (1 - animFrame.divotProgress * 0.5)}
+                fill={blade.c}
+              />
             ))}
           </g>
         )}
+
+        {/* 9. Motion Comet Trail behind the Flying Ball */}
+        {animFrame && animFrame.trail.length > 0 && (
+          <g aria-hidden="true">
+            {animFrame.trail.map((sample, idx) => (
+              <circle
+                key={idx}
+                cx={sample.x}
+                cy={sample.y}
+                r={sample.radius}
+                fill={lastKick?.power === 1 ? "#fb7185" : "#facc15"}
+                opacity={sample.opacity}
+              />
+            ))}
+          </g>
+        )}
+
+        {/* Ball & Ground Shadow (in front of goalposts during flight, save, post, or idle) */}
+        {!ballBehindGoalFrame && (
+          <>
+            <ellipse
+              cx={shadowX}
+              cy={shadowY}
+              rx={34 * shadowScale}
+              ry={10 * shadowScale}
+              fill="rgba(15, 23, 42, 0.44)"
+              opacity={shadowOpacity}
+            />
+            {renderSoccerBallActor()}
+          </>
+        )}
+
+        {/* 10. Classic Flash Striker Cleat Swing on Kick Launch */}
+        {animFrame && animFrame.boot.visible && (
+          <g aria-hidden="true">
+            {/* Motion swoop arc */}
+            <path
+              d="M 484 560 Q 528 548 576 500"
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.85)"
+              strokeWidth="9"
+              strokeLinecap="round"
+              opacity={animFrame.boot.swoopOpacity}
+            />
+            <g
+              opacity={animFrame.boot.opacity}
+              transform={`translate(${animFrame.boot.x.toFixed(1)}, ${animFrame.boot.y.toFixed(1)}) rotate(${animFrame.boot.rotDeg.toFixed(1)})`}
+            >
+              {/* Ankle & White Sock */}
+              <rect
+                x="-34"
+                y="-36"
+                width="20"
+                height="30"
+                rx="8"
+                fill="#f8fafc"
+                stroke="#0f172a"
+                strokeWidth="3.5"
+              />
+              {/* Costa Rica Crimson Cleat */}
+              <path
+                d="M -36 -10 L 18 -6 C 32 -4 38 6 34 15 C 30 22 14 23 -32 22 C -40 22 -42 12 -36 -10 Z"
+                fill="#e11d48"
+                stroke="#0f172a"
+                strokeWidth="4"
+                strokeLinejoin="round"
+              />
+              {/* Gold Cleat Stripe & Studs */}
+              <path
+                d="M -18 4 L 16 7"
+                stroke="#facc15"
+                strokeWidth="4.5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M -22 23 L -22 29 M -6 23 L -6 29 M 12 22 L 12 28 M 24 20 L 24 26"
+                stroke="#ffffff"
+                strokeWidth="4"
+                strokeLinecap="round"
+              />
+            </g>
+          </g>
+        )}
+
+        {/* 11. Impact Shockwave Ring & Radial Confetti / Metallic Sparks / Parry Burst */}
+        {animFrame && animFrame.impactRing.visible && (
+          <circle
+            cx={animFrame.impactRing.x}
+            cy={animFrame.impactRing.y}
+            r={animFrame.impactRing.radius}
+            fill="none"
+            stroke={animFrame.impactRing.color}
+            strokeWidth="5"
+            opacity={animFrame.impactRing.opacity}
+            aria-hidden="true"
+          />
+        )}
+
+        {animFrame && animFrame.particles.length > 0 && (
+          <g aria-hidden="true">
+            {animFrame.particles.map((sp) =>
+              sp.shape === "rect" ? (
+                <rect
+                  key={sp.id}
+                  x={-sp.size / 2}
+                  y={-sp.size * 0.35}
+                  width={sp.size * 1.35}
+                  height={sp.size * 0.72}
+                  rx="2"
+                  fill={sp.color}
+                  opacity={sp.opacity}
+                  transform={`translate(${sp.x.toFixed(1)}, ${sp.y.toFixed(1)}) rotate(${sp.rotation.toFixed(0)})`}
+                />
+              ) : sp.shape === "star" ? (
+                <path
+                  key={sp.id}
+                  d={`M 0 ${-sp.size} L ${sp.size * 0.32} ${-sp.size * 0.32} L ${sp.size} 0 L ${sp.size * 0.32} ${sp.size * 0.32} L 0 ${sp.size} L ${-sp.size * 0.32} ${sp.size * 0.32} L ${-sp.size} 0 L ${-sp.size * 0.32} ${-sp.size * 0.32} Z`}
+                  fill={sp.color}
+                  opacity={sp.opacity}
+                  transform={`translate(${sp.x.toFixed(1)}, ${sp.y.toFixed(1)}) rotate(${sp.rotation.toFixed(0)})`}
+                />
+              ) : (
+                <circle
+                  key={sp.id}
+                  cx={sp.x}
+                  cy={sp.y}
+                  r={sp.size * 0.65}
+                  fill={sp.color}
+                  opacity={sp.opacity}
+                />
+              )
+            )}
+          </g>
+        )}
+
+        {/* Brief Golden Floodlight Celebration Flash on Goal Impact */}
+        {animFrame && animFrame.goalFlashOpacity > 0.01 && (
+          <rect
+            x="-360"
+            y="-280"
+            width="1840"
+            height="1220"
+            fill="#fef08a"
+            opacity={animFrame.goalFlashOpacity}
+            pointerEvents="none"
+          />
+        )}
       </svg>
 
-      {/* Quiet keyboard-shortcut legend only when pitch is shootable (no competing form buttons) */}
+      {/* Quiet keyboard-shortcut legend only when pitch is shootable */}
       {canShootNow && (
         <div className="pitch-gesture-legend">
           <span>

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import * as StellarSdk from "@stellar/stellar-sdk";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -20,7 +21,10 @@ import {
   fetchPlayerState,
   forfeitSeriesTx,
   fundTestnetAccount,
+  getOrCreateFundedSessionKeypair,
+  getStoredSessionKeypair,
   kickPenaltyTx,
+  makeKeypairSigner,
   seedPrizePotTx,
   settleSeriesTx,
   shortenAddress,
@@ -39,9 +43,11 @@ import {
   type LiveTtlSnapshot,
 } from "./lib/ttlInspector";
 import {
+  installGlobalAudioUnlock,
   playKickStrikeSound,
   playShotOutcomeSound,
   playWhistleSound,
+  unlockStadiumAudio,
 } from "./lib/stadiumAudio";
 import { useStellarWallet } from "./hooks/useStellarWallet";
 import { PitchArena } from "./components/PitchArena";
@@ -96,8 +102,7 @@ function simulateWarmupKick(
     outcome = 2;
   }
 
-  const pointsAwarded =
-    outcome === 0 ? basePoints + currentStreak * 25 : 0;
+  const pointsAwarded = outcome === 0 ? basePoints + currentStreak * 25 : 0;
   const nextStreak = outcome === 0 ? currentStreak + 1 : 0;
 
   return {
@@ -115,6 +120,7 @@ function simulateWarmupKick(
 
 export function App() {
   const wallet = useStellarWallet();
+  const sessionKpRef = useRef<StellarSdk.Keypair | null>(null);
 
   const [muted, setMuted] = useState<boolean>(() => {
     try {
@@ -132,7 +138,6 @@ export function App() {
     streak: 0,
   });
 
-  // Honest unfetched defaults until Soroban Testnet RPC responds
   const [overviewLoaded, setOverviewLoaded] = useState(false);
   const [prizePotXlm, setPrizePotXlm] = useState<number | null>(null);
   const [entryFeeXlm, setEntryFeeXlm] = useState<number>(1);
@@ -166,13 +171,22 @@ export function App() {
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [notice, setNotice] = useState<UiNotice | null>(null);
 
+  useEffect(() => {
+    installGlobalAudioUnlock();
+  }, []);
+
   const toggleMute = () => {
+    unlockStadiumAudio();
     setMuted((prev) => {
       const next = !prev;
       try {
         window.localStorage.setItem("penales_cr_muted", next ? "1" : "0");
       } catch {
         // Ignore storage restrictions
+      }
+      if (!next) {
+        // Immediate audio feedback so the player confirms sound is active
+        playWhistleSound(false);
       }
       return next;
     });
@@ -196,6 +210,7 @@ export function App() {
         setTtlSnapshot(ttl);
 
         if (addr) {
+          sessionKpRef.current = getStoredSessionKeypair(addr);
           const [acct, pState] = await Promise.all([
             checkAccountFunded(addr),
             fetchPlayerState(addr),
@@ -215,6 +230,7 @@ export function App() {
             }
           }
         } else {
+          sessionKpRef.current = null;
           setAccountFunded(null);
           setXlmBalance(0);
           setActiveSeries(null);
@@ -234,7 +250,39 @@ export function App() {
     void refreshAll(wallet.address);
   }, [refreshAll, wallet.address]);
 
+  const resolveMatchSigner = useCallback(
+    (
+      series: RawActiveSeries,
+      playerAddr: string
+    ): {
+      signerPublicKey: string;
+      signTransaction: typeof wallet.signTransaction;
+      isSessionKey: boolean;
+    } | null => {
+      const storedKp =
+        sessionKpRef.current ?? getStoredSessionKeypair(playerAddr);
+      if (storedKp && storedKp.publicKey() === series.session_key) {
+        sessionKpRef.current = storedKp;
+        return {
+          signerPublicKey: storedKp.publicKey(),
+          signTransaction: makeKeypairSigner(storedKp),
+          isSessionKey: true,
+        };
+      }
+      if (series.session_key === playerAddr) {
+        return {
+          signerPublicKey: playerAddr,
+          signTransaction: wallet.signTransaction,
+          isSessionKey: false,
+        };
+      }
+      return null;
+    },
+    [wallet]
+  );
+
   const handleResetWarmup = () => {
+    unlockStadiumAudio();
     playWhistleSound(muted);
     setWarmup({ kicks: [], goals: 0, score: 0, streak: 0 });
     setLastKick(null);
@@ -242,6 +290,7 @@ export function App() {
   };
 
   const handleSelectMode = (nextMode: ArenaPlayMode) => {
+    unlockStadiumAudio();
     if (activeSeries && nextMode === "warmup") return;
     setArenaMode(nextMode);
     setNotice(null);
@@ -274,6 +323,7 @@ export function App() {
   };
 
   const handleStartSeries = async (withPot: boolean) => {
+    unlockStadiumAudio();
     if (!wallet.address) {
       await wallet.connect();
       return;
@@ -282,9 +332,14 @@ export function App() {
     setBusyOp("start");
     setNotice(null);
     try {
+      // Prepare & auto-fund ephemeral session keypair on Testnet so all 5 kicks + settle run popup-free!
+      const sessionKp = await getOrCreateFundedSessionKeypair(wallet.address);
+      sessionKpRef.current = sessionKp;
+
       const { series, txHash } = await startSeriesTx(
         wallet.address,
         withPot,
+        sessionKp.publicKey(),
         wallet.signTransaction
       );
       playWhistleSound(muted);
@@ -296,8 +351,8 @@ export function App() {
       setNotice({
         kind: "success",
         text: withPot
-          ? `¡Tanda por el Pozo iniciada (${entryFeeXlm.toFixed(2)} XLM en juego)! Arrastrá el balón hacia el arco para patear.`
-          : "¡Tanda Oficial Libre iniciada! Arrastrá el balón hacia el ángulo que elijás.",
+          ? `¡Tanda por el Pozo lista (${entryFeeXlm.toFixed(2)} XLM)! Ya podés patear los 5 penales seguidos SIN volver a firmar.`
+          : "¡Tanda Oficial lista! Ya podés arrastrar el balón y patear los 5 penales seguidos SIN volver a firmar.",
         txHash,
       });
     } catch (err) {
@@ -317,6 +372,7 @@ export function App() {
     aimOverride?: AimZone,
     powerOverride?: ShotPowerMode
   ) => {
+    unlockStadiumAudio();
     const aim = aimOverride ?? selectedAim;
     const power = powerOverride ?? selectedPower;
     setSelectedAim(aim);
@@ -325,7 +381,6 @@ export function App() {
     if (arenaMode === "warmup" && !activeSeries) {
       if (busyOp || warmup.kicks.length >= 5) return;
       setBusyOp("warmup-kick");
-      playKickStrikeSound(muted, power === 1);
 
       const nextNum = warmup.kicks.length + 1;
       const { record, nextStreak } = simulateWarmupKick(
@@ -344,9 +399,8 @@ export function App() {
         }));
         setLastKick(record);
         setShotSeq((n) => n + 1);
-        playShotOutcomeSound(muted, record.outcome as 0 | 1 | 2);
         setBusyOp(null);
-      }, 160);
+      }, 50);
       return;
     }
 
@@ -356,26 +410,36 @@ export function App() {
     }
     if (!activeSeries || activeSeries.kicks_taken >= 5 || busyOp) return;
 
+    const signer = resolveMatchSigner(activeSeries, wallet.address);
+    if (!signer) {
+      setNotice({
+        kind: "error",
+        text: "Esta tanda se abrió en otro navegador o sesión. Tocá 'Abandonar tanda' abajo para abrir una nueva con llave rápida aquí.",
+      });
+      return;
+    }
+
     setBusyOp("kick");
     setNotice(null);
-    playKickStrikeSound(muted, power === 1);
 
     try {
       const { record, txHash } = await kickPenaltyTx(
         wallet.address,
         aim,
         power,
-        wallet.signTransaction
+        signer.signerPublicKey,
+        signer.signTransaction
       );
       setLastKick(record);
       setShotSeq((n) => n + 1);
-      playShotOutcomeSound(muted, record.outcome as 0 | 1 | 2);
       await refreshAll(wallet.address);
 
       if (record.kick_number === 5) {
         setNotice({
           kind: "success",
-          text: "¡Completaste los 5 penales! Cerrá la tanda abajo para guardar tus trofeos y cobrar tu premio XLM.",
+          text: signer.isSessionKey
+            ? "¡5 penales completados! Hacé clic abajo para cobrar tu premio XLM y grabar tus trofeos sin volver a firmar."
+            : "¡Completaste los 5 penales! Cerrá la tanda abajo para guardar tus trofeos y cobrar tu premio XLM.",
           txHash,
         });
       }
@@ -393,13 +457,25 @@ export function App() {
   };
 
   const handleSettle = async () => {
-    if (!wallet.address || busyOp) return;
+    unlockStadiumAudio();
+    if (!wallet.address || !activeSeries || busyOp) return;
+
+    const signer = resolveMatchSigner(activeSeries, wallet.address);
+    if (!signer) {
+      setNotice({
+        kind: "error",
+        text: "La llave efímera de esta tanda pertenece a otro navegador. Podés abandonarla con tu wallet principal abajo.",
+      });
+      return;
+    }
+
     setBusyOp("settle");
     setNotice(null);
     try {
       const { summary, txHash } = await settleSeriesTx(
         wallet.address,
-        wallet.signTransaction
+        signer.signerPublicKey,
+        signer.signTransaction
       );
       const wonXlm = stroopsToXlm(summary.payout);
       playWhistleSound(muted);
@@ -409,8 +485,8 @@ export function App() {
         kind: "success",
         text:
           wonXlm > 0
-            ? `¡Campeón ${summary.goals}/5! Cobraste ${wonXlm.toFixed(2)} XLM del pozo y tus trofeos quedaron guardados en cadena.`
-            : `Tanda oficial registrada (${summary.goals}/5 goles · ${summary.score} pts). Tu historial renovó su vigencia a 120 días.`,
+            ? `¡Campeón ${summary.goals}/5! Cobraste ${wonXlm.toFixed(2)} XLM directo a tu wallet y tu llave temporal quedó revocada.`
+            : `Tanda oficial registrada (${summary.goals}/5 goles · ${summary.score} pts). Tu historial renovó su TTL a 120 días y se revocó la sesión temporal.`,
         txHash,
       });
     } catch (err) {
@@ -427,6 +503,7 @@ export function App() {
   };
 
   const handleForfeit = async () => {
+    unlockStadiumAudio();
     if (!wallet.address || busyOp) return;
     setBusyOp("forfeit");
     setNotice(null);
@@ -441,7 +518,7 @@ export function App() {
       await refreshAll(wallet.address);
       setNotice({
         kind: "success",
-        text: "Tanda descartada y cancha liberada.",
+        text: "Tanda descartada y llave de sesión temporal revocada en cadena.",
         txHash,
       });
     } catch (err) {
@@ -458,6 +535,7 @@ export function App() {
   };
 
   const handleSeedPot = async () => {
+    unlockStadiumAudio();
     if (!wallet.address) {
       await wallet.connect();
       return;
@@ -510,6 +588,13 @@ export function App() {
     ? !warmupFinished
     : Boolean(activeSeries && !onChainComplete);
 
+  const hasLocalSessionKey = Boolean(
+    activeSeries &&
+      wallet.address &&
+      (sessionKpRef.current ?? getStoredSessionKeypair(wallet.address))?.publicKey() ===
+        activeSeries.session_key
+  );
+
   const jackpotPreviewText =
     prizePotXlm !== null
       ? `${Math.max(entryFeeXlm * 2.5, prizePotXlm / 2).toFixed(2)} XLM`
@@ -521,15 +606,16 @@ export function App() {
       : "Presioná y arrastrá desde el balón hacia el arco para apuntar y soltá para patear"
     : activeSeries
       ? onChainComplete
-        ? `¡Tanda 5/5 terminada (${activeSeries.goals}/5 goles)! Hacé clic abajo para cobrar y guardar tu récord`
-        : `Penal #${activeSeries.kicks_taken + 1} de 5 · Arrastrá desde el balón hacia el arco y soltá`
+        ? `¡Tanda 5/5 terminada (${activeSeries.goals}/5 goles)! Tocá abajo para cobrar y guardar tu récord`
+        : hasLocalSessionKey
+          ? `Penal #${activeSeries.kicks_taken + 1} de 5 (Sesión rápida sin popups) · Arrastrá el balón hacia el arco y soltá`
+          : `Penal #${activeSeries.kicks_taken + 1} de 5 · Arrastrá desde el balón hacia el arco y soltá`
       : arenaMode === "pot"
-        ? `Hacé clic abajo para iniciar tu tanda por el Pozo (${entryFeeXlm.toFixed(0)} XLM) y habilitar los 5 tiros`
-        : "Hacé clic abajo para iniciar tu tanda Oficial Libre (0 XLM) y habilitar los 5 tiros";
+        ? `Firmás 1 sola vez abajo para abrir la tanda (${entryFeeXlm.toFixed(0)} XLM) y patear los 5 penales sin popups`
+        : "Firmás 1 sola vez abajo para abrir tu tanda Oficial Libre (0 XLM) y patear los 5 penales sin popups";
 
   return (
     <div className="game-page">
-      {/* First Viewport: Full-Commitment 2.5D Flash Stadium Stage */}
       <section
         className="stadium-hero-shell"
         aria-label="Estadio de Tanda de Penales CR"
@@ -548,8 +634,8 @@ export function App() {
             >
               {activeSeries
                 ? activeSeries.with_pot
-                  ? "Pozo en Juego"
-                  : "Oficial Libre"
+                  ? "Pozo · Sin Popups"
+                  : "Libre · Sin Popups"
                 : arenaMode === "warmup"
                   ? "Calentamiento"
                   : arenaMode === "pot"
@@ -720,6 +806,12 @@ export function App() {
           onSelectAim={setSelectedAim}
           onSelectPower={setSelectedPower}
           onShoot={(aim, power) => void handleShoot(aim, power)}
+          onShotLaunch={(kick) =>
+            playKickStrikeSound(muted, kick.power === 1)
+          }
+          onShotImpact={(kick) =>
+            playShotOutcomeSound(muted, kick.outcome as 0 | 1 | 2)
+          }
           isShooting={busyOp === "kick" || busyOp === "warmup-kick"}
           kicks={displayedKicks}
           lastKick={lastKick}
@@ -729,7 +821,6 @@ export function App() {
           statusPrompt={statusPrompt}
         />
 
-        {/* Integrated Bottom Pitch Dock */}
         <div className="pitch-dock">
           <div
             className="dock-mode-tabs"
@@ -763,7 +854,7 @@ export function App() {
               onClick={() => handleSelectMode("free")}
             >
               <strong>Libre (0 XLM)</strong>
-              <span>Trofeos y Top 5</span>
+              <span>1 firma · 5 tiros fluidos</span>
             </button>
 
             <button
@@ -807,7 +898,9 @@ export function App() {
                 <span className="active-series-status">
                   <Flame size={16} strokeWidth={2.3} aria-hidden="true" />
                   <span>
-                    Tanda en cancha ({activeSeries.kicks_taken}/5 tiros)
+                    {hasLocalSessionKey
+                      ? `Sesión rápida (${activeSeries.kicks_taken}/5)`
+                      : `Tanda en cancha (${activeSeries.kicks_taken}/5)`}
                   </span>
                 </span>
                 <button
@@ -851,7 +944,7 @@ export function App() {
               <div className="start-series-zone">
                 {arenaMode === "pot" && (
                   <span className="payout-mini-legend">
-                    3 goles: 1.0x · 4 goles: 1.5x · 5/5: 50% del pozo
+                    1 firma · 3 goles: 1.0x · 4: 1.5x · 5/5: 50% del pozo
                   </span>
                 )}
                 <button
@@ -863,12 +956,12 @@ export function App() {
                   <Play size={18} strokeWidth={2.4} aria-hidden="true" />
                   <span>
                     {busyOp === "start"
-                      ? "Abriendo tanda en Soroban…"
+                      ? "Preparando sesión rápida…"
                       : !wallet.address
                         ? "Conectar Wallet para Jugar"
                         : arenaMode === "pot"
-                          ? `Iniciar Tanda por el Pozo (${entryFeeXlm.toFixed(0)} XLM)`
-                          : "Iniciar Tanda Oficial (0 XLM)"}
+                          ? `Iniciar Tanda Pozo (${entryFeeXlm.toFixed(0)} XLM · 1 firma)`
+                          : "Iniciar Tanda Oficial (0 XLM · 1 firma)"}
                   </span>
                 </button>
               </div>
@@ -877,7 +970,6 @@ export function App() {
         </div>
       </section>
 
-      {/* Below the Fold: Warm Stadium Concrete Clubhouse & Collapsible Soroban TTL Inspector */}
       <main className="clubhouse-main">
         <div className="clubhouse-container">
           <CareerAndLeaderboard

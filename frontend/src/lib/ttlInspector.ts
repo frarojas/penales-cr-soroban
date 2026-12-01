@@ -129,10 +129,10 @@ export async function inspectContractTtls(
       buildEntry(
         "series",
         "Temporary",
-        "DataKey::Series(player) · Tanda en cancha",
+        "DataKey::Series(player) · Tanda y llave de sesión",
         seriesUntil,
         SERIES_MAX_LEDGERS,
-        "Se crea al abrir tanda, se extiende en cada kick() y se borra al liquidar o caducar sin costo de archivo."
+        "Guarda la tanda activa y la llave efímera de sesión (0 popups por tiro): se extiende en cada kick() y se revoca automáticamente al liquidar o caducar."
       ),
       buildEntry(
         "recap",
