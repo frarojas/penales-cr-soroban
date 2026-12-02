@@ -223,11 +223,6 @@ export function App() {
 
           if (pState.activeSeries) {
             setArenaMode(pState.activeSeries.with_pot ? "pot" : "free");
-            if (pState.activeSeries.kicks.length > 0) {
-              setLastKick(
-                pState.activeSeries.kicks[pState.activeSeries.kicks.length - 1]
-              );
-            }
           }
         } else {
           sessionKpRef.current = null;

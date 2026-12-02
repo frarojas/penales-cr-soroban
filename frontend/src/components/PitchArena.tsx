@@ -117,24 +117,26 @@ export function PitchArena({
 }: PitchArenaProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const lastPreviewZoneRef = useRef<string>("");
+  const lastKickRef = useRef<RawKickRecord | null>(lastKick);
   const onShotLaunchRef = useRef(onShotLaunch);
   const onShotImpactRef = useRef(onShotImpact);
+  lastKickRef.current = lastKick;
   onShotLaunchRef.current = onShotLaunch;
   onShotImpactRef.current = onShotImpact;
 
   const [dragState, setDragState] = useState<DragVectorState | null>(null);
   const [keyboardAimVisible, setKeyboardAimVisible] = useState(false);
   const [animFrame, setAnimFrame] = useState<ShotAnimationFrame | null>(null);
+  const [animKick, setAnimKick] = useState<RawKickRecord | null>(null);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(max-width: 640px)").matches
       : false
   );
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(
-    () =>
-      typeof window !== "undefined"
-        ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        : false
+  const prefersReducedMotionRef = useRef<boolean>(
+    typeof window !== "undefined"
+      ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      : false
   );
 
   useEffect(() => {
@@ -148,9 +150,9 @@ export function PitchArena({
 
     const rmq = window.matchMedia("(prefers-reduced-motion: reduce)");
     const onRmChange = (ev: MediaQueryListEvent) => {
-      setPrefersReducedMotion(ev.matches);
+      prefersReducedMotionRef.current = ev.matches;
     };
-    setPrefersReducedMotion(rmq.matches);
+    prefersReducedMotionRef.current = rmq.matches;
     rmq.addEventListener("change", onRmChange);
 
     return () => {
@@ -160,36 +162,45 @@ export function PitchArena({
   }, []);
 
   // 60fps requestAnimationFrame shot physics & impact timeline
+  // Keyed STRICTLY on `shotSeq` so background RPC refreshes (`refreshAll`) can NEVER replay or interrupt a kick!
   useEffect(() => {
-    if (!lastKick || shotSeq === 0) {
+    const kick = lastKickRef.current;
+    if (!kick || shotSeq === 0) {
       setAnimFrame(null);
+      setAnimKick(null);
       return;
     }
 
     setKeyboardAimVisible(false);
-    const totalMs = getTotalAnimationMs(lastKick);
+    setAnimKick(kick);
+    const totalMs = getTotalAnimationMs(kick);
     let startTs: number | null = null;
     let rafId = 0;
     let impactFired = false;
 
-    onShotLaunchRef.current?.(lastKick);
-    setAnimFrame(computeShotFrame(lastKick, 0, prefersReducedMotion));
+    onShotLaunchRef.current?.(kick);
+    setAnimFrame(computeShotFrame(kick, 0, prefersReducedMotionRef.current));
 
     const tick = (now: number) => {
       if (startTs === null) startTs = now;
       const elapsed = Math.max(0, now - startTs);
-      const frame = computeShotFrame(lastKick, elapsed, prefersReducedMotion);
+      const frame = computeShotFrame(
+        kick,
+        elapsed,
+        prefersReducedMotionRef.current
+      );
       setAnimFrame(frame);
 
       if (!impactFired && frame.phase === "impact") {
         impactFired = true;
-        onShotImpactRef.current?.(lastKick);
+        onShotImpactRef.current?.(kick);
       }
 
       if (elapsed < totalMs) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         setAnimFrame(null);
+        setAnimKick(null);
       }
     };
 
@@ -197,7 +208,7 @@ export function PitchArena({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [lastKick, shotSeq, prefersReducedMotion]);
+  }, [shotSeq]);
 
   useEffect(() => {
     if (!canShootNow) {
@@ -375,9 +386,9 @@ export function PitchArena({
     setDragState(null);
   };
 
-  const isAnimatingShot = Boolean(animFrame && lastKick);
+  const isAnimatingShot = Boolean(animFrame && animKick);
   const impactLanded = Boolean(
-    animFrame && animFrame.phase === "impact" && lastKick
+    animFrame && animFrame.phase === "impact" && animKick
   );
   const isDraggingLive = Boolean(dragState?.active && dragState.movedDist >= 8);
   const showAimOverlay =
@@ -422,16 +433,16 @@ export function PitchArena({
       : (BALL_ORIGIN.y + aimEndY) / 2 - (activePower === 1 ? 18 : 62);
 
   // Banner & celebration sync strictly to the IMPACT frame (when ball reaches net/gloves/bar)!
-  const banner = impactLanded && lastKick ? outcomeBannerInfo(lastKick) : null;
+  const banner = impactLanded && animKick ? outcomeBannerInfo(animKick) : null;
   const goalCelebration = Boolean(
-    impactLanded && lastKick && lastKick.outcome === 0
+    impactLanded && animKick && animKick.outcome === 0
   );
 
   // Keeper live eye tracking (both horizontal and vertical!)
   const pupilShiftX = isAnimatingShot
-    ? lastKick!.keeper_dive === 0
+    ? animKick!.keeper_dive === 0
       ? -3.5
-      : lastKick!.keeper_dive === 2
+      : animKick!.keeper_dive === 2
         ? 3.5
         : 0
     : showAimOverlay
@@ -471,7 +482,7 @@ export function PitchArena({
 
   // Render ball behind the front crossbar & posts once it passes into the goal on a GOAL
   const ballBehindGoalFrame = Boolean(
-    impactLanded && lastKick && lastKick.outcome === 0
+    impactLanded && animKick && animKick.outcome === 0
   );
 
   // Net billow transforms driven by damped spring oscillation on goal impact
@@ -514,7 +525,7 @@ export function PitchArena({
       transform={`translate(${ballX.toFixed(2)}, ${ballY.toFixed(2)}) scale(${ballScaleX.toFixed(3)}, ${ballScaleY.toFixed(3)}) rotate(${ballRotDeg.toFixed(1)})`}
     >
       {/* Fierrazo heat rim aura during flight or full charge */}
-      {((isAnimatingShot && lastKick?.power === 1 && animFrame?.phase === "flight") ||
+      {((isAnimatingShot && animKick?.power === 1 && animFrame?.phase === "flight") ||
         (showAimOverlay && activePower === 1)) && (
         <circle
           cx="0"
@@ -1454,7 +1465,7 @@ export function PitchArena({
                 cx={sample.x}
                 cy={sample.y}
                 r={sample.radius}
-                fill={lastKick?.power === 1 ? "#fb7185" : "#facc15"}
+                fill={animKick?.power === 1 ? "#fb7185" : "#facc15"}
                 opacity={sample.opacity}
               />
             ))}
