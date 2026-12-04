@@ -1877,6 +1877,451 @@ button:disabled {
     flex-direction: column;
     align-items: flex-start;
   }
+
+  .dock-left-cluster {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .summary-kicks-strip {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .summary-kick-tile {
+    padding: 8px 4px;
+  }
+
+  .summary-duel-link-row,
+  .summary-modal-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* =========================================================
+   v3 ADDITIONS: REPLAY 0.4x, DIFFICULTY, 1v1 DUELS & SUMMARY MODAL
+   ========================================================= */
+
+.mode-live-tag--duel {
+  background-color: #881337;
+  color: #ffe4e6;
+  border: 1px solid #fb7185;
+}
+
+.btn-stage-replay {
+  position: absolute;
+  top: 46px;
+  right: 14px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--color-trophy-gold);
+  background-color: rgba(15, 23, 42, 0.9);
+  color: var(--color-trophy-gold);
+  font-family: var(--font-condensed);
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  box-shadow: var(--shadow-float);
+  transition: transform 0.18s var(--ease-expo-out),
+    background-color 0.18s var(--ease-expo-out);
+}
+
+.btn-stage-replay:hover {
+  background-color: var(--color-trophy-gold);
+  color: var(--color-stadium-navy);
+  transform: translateY(-1px);
+}
+
+.replay-live-pill {
+  position: absolute;
+  top: 46px;
+  left: 14px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 2px solid #ffffff;
+  background-color: var(--color-sele-crimson);
+  color: #ffffff;
+  font-family: var(--font-condensed);
+  font-size: 0.94rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+}
+
+.dock-left-cluster {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dock-tab--duel.dock-tab--active {
+  background-color: #881337;
+  border-color: #fb7185;
+}
+
+.difficulty-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background-color: #0b1222;
+  border: 1.5px solid #334155;
+  gap: 3px;
+}
+
+.difficulty-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 38px;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-family: var(--font-condensed);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  transition: background-color 0.18s var(--ease-expo-out),
+    color 0.18s var(--ease-expo-out);
+}
+
+.difficulty-btn--active {
+  background-color: var(--color-stadium-royal);
+  color: #ffffff;
+}
+
+.difficulty-btn--keylor.difficulty-btn--active {
+  background-color: var(--color-trophy-gold);
+  color: var(--color-stadium-navy);
+}
+
+.duel-stake-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background-color: #0b1222;
+  border: 1.5px solid #334155;
+}
+
+.duel-stake-pill {
+  min-height: 38px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-family: var(--font-condensed);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.duel-stake-pill--active {
+  background-color: var(--color-trophy-gold);
+  color: var(--color-stadium-navy);
+}
+
+/* Wordle-Style Match Summary & Share Modal (Warm Concrete Clubhouse Surface) */
+.summary-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background-color: rgba(15, 23, 42, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+
+.summary-modal-card {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  background-color: var(--color-concrete-card);
+  color: var(--color-ink-strong);
+  border: 3px solid var(--color-stadium-navy);
+  border-radius: var(--radius-lg);
+  padding: 26px 24px 22px;
+  box-shadow: var(--shadow-stage);
+  animation: callout-pop 0.28s var(--ease-expo-out);
+}
+
+.summary-modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-concrete-border);
+  background-color: var(--color-concrete-surface);
+  color: var(--color-ink-strong);
+  display: inline-grid;
+  place-items: center;
+}
+
+.summary-modal-close:hover {
+  background-color: var(--color-concrete-border);
+}
+
+.summary-modal-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 36px;
+}
+
+.summary-modal-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.summary-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-condensed);
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.summary-chip--mode {
+  background-color: var(--color-stadium-navy);
+  color: #ffffff;
+}
+
+.summary-chip--normal {
+  background-color: var(--color-concrete-surface);
+  color: var(--color-ink-warm);
+  border: 1px solid var(--color-concrete-border);
+}
+
+.summary-chip--keylor {
+  background-color: var(--color-trophy-gold);
+  color: var(--color-stadium-navy);
+}
+
+.summary-modal-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.65rem, 4vw, 2.2rem);
+  font-weight: 400;
+  line-height: 1.05;
+  color: var(--color-ink-strong);
+}
+
+.summary-kicks-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.summary-kick-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 10px 6px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-concrete-border);
+  background-color: var(--color-concrete-surface);
+  text-align: center;
+}
+
+.summary-kick-tile--goal {
+  background-color: #dcfce7;
+  border-color: var(--color-turf-bright);
+  color: #14532d;
+}
+
+.summary-kick-tile--saved {
+  background-color: #ffe4e6;
+  border-color: var(--color-sele-crimson);
+  color: #881337;
+}
+
+.summary-kick-tile--post {
+  background-color: #fef9c3;
+  border-color: var(--color-trophy-amber);
+  color: #78350f;
+}
+
+.summary-kick-tile__emoji {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.summary-kick-tile__state {
+  font-family: var(--font-condensed);
+  font-size: 0.85rem;
+  text-transform: uppercase;
+}
+
+.summary-kick-tile__pts {
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.summary-metrics-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.summary-metric {
+  background-color: var(--color-concrete-surface);
+  border: 1.5px solid var(--color-concrete-border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.summary-metric span {
+  font-family: var(--font-condensed);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--color-ink-warm);
+}
+
+.summary-metric strong {
+  font-family: var(--font-display);
+  font-size: 1.55rem;
+  line-height: 1.1;
+  color: var(--color-ink-strong);
+}
+
+.summary-duel-box {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-concrete-surface);
+  border: 2px solid var(--color-stadium-royal);
+}
+
+.summary-duel-box--resolved {
+  border-color: var(--color-turf-bright);
+}
+
+.summary-duel-box__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-condensed);
+  font-size: 1.02rem;
+  text-transform: uppercase;
+  color: var(--color-ink-strong);
+}
+
+.summary-duel-box__desc {
+  margin: 6px 0 10px;
+  font-size: 0.88rem;
+  color: var(--color-ink-warm);
+}
+
+.summary-duel-link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.summary-duel-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-concrete-card);
+  border: 1px solid var(--color-concrete-border);
+  font-size: 0.82rem;
+  color: var(--color-ink-strong);
+}
+
+.summary-duel-versus {
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+
+.summary-duel-versus span {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--color-ink-warm);
+}
+
+.summary-duel-versus strong {
+  font-family: var(--font-condensed);
+  font-size: 1.1rem;
+  color: var(--color-ink-strong);
+}
+
+.summary-duel-vs {
+  font-family: var(--font-display);
+  font-size: 1.25rem !important;
+  color: var(--color-sele-crimson) !important;
+}
+
+.summary-modal-actions {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.summary-modal-actions .btn-primary-dock {
+  border-color: var(--color-stadium-navy);
+}
+
+.summary-modal-tx {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-concrete-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--color-ink-warm);
+}
+
+.summary-modal-tx a {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 700;
 }
 
 @media (prefers-reduced-motion: reduce) {

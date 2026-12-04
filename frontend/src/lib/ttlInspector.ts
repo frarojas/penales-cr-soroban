@@ -129,10 +129,10 @@ export async function inspectContractTtls(
       buildEntry(
         "series",
         "Temporary",
-        "DataKey::Series(player) · Tanda y llave de sesión",
+        "DataKey::Series(player) · Tanda, sesión y duelos",
         seriesUntil,
         SERIES_MAX_LEDGERS,
-        "Guarda la tanda activa y la llave efímera de sesión (0 popups por tiro): se extiende en cada kick() y se revoca automáticamente al liquidar o caducar."
+        "Guarda la tanda activa y la llave efímera con expiración explícita por ledger (720 ledgers): auto-liquida en el 5.º penal y revoca la sesión al instante. Los Duelos 1v1 (DataKey::Duel) usan el mismo tier Temporary (~48h)."
       ),
       buildEntry(
         "recap",
@@ -140,7 +140,7 @@ export async function inspectContractTtls(
         "DataKey::Recap(player) · Repetición 24h",
         recapUntil,
         RECAP_MAX_LEDGERS,
-        "Guarda los 5 tiros recién jugados por ~24h (17,280 ledgers) y luego expira automáticamente."
+        "Guarda los 5 tiros recién jugados (incluyendo dificultad y duelo) por ~24h (17,280 ledgers) y expira automáticamente."
       ),
       buildEntry(
         "career",
@@ -148,15 +148,15 @@ export async function inspectContractTtls(
         "DataKey::Career(player) · Trofeos y carrera",
         careerUntil,
         CAREER_MAX_LEDGERS,
-        "Récord histórico irremplazable: cada settle_series() lo extiende a ~120 días (2,073,600 ledgers)."
+        "Récord histórico irremplazable: cada 5.º penal auto-liquidado lo extiende a ~120 días (2,073,600 ledgers)."
       ),
       buildEntry(
         "instance",
         "Instance",
-        "ContractInstance · Pozo XLM y Top 5",
+        "ContractInstance · Pozo XLM, escrow y Top 5",
         instUntil,
         INSTANCE_MAX_LEDGERS,
-        "Comparte 1 único TTL económico con el Wasm del contrato (~30 días = 518,400 ledgers)."
+        "Comparte 1 único TTL económico con el Wasm del contrato (~30 días = 518,400 ledgers) protegiendo el pozo, el escrow 1v1 y el Top 5."
       ),
     ],
   };

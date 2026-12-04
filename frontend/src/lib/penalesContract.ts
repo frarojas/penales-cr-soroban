@@ -2,37 +2,43 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { contract } from "@stellar/stellar-sdk";
 
 export const CONTRACT_ID =
-  "CATJ4XE7DBNW6WO7R73EV5NP25X2DCMFW3VLDUCPXKXYM7ZLIZQ67HTC";
-export const NATIVE_XLM_SAC =
+  "CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2";
+export const NATIVE_XLM_SAC_ID =
   "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 export const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
 export const TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org";
 export const NETWORK_PASSPHRASE = StellarSdk.Networks.TESTNET;
-export const STELLAR_LAB_URL = `https://lab.stellar.org/r/testnet/contract/${CONTRACT_ID}`;
-export const EXPLORER_CONTRACT_URL = `https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}`;
-
-export const READ_ONLY_SOURCE =
-  "GCJLYYUL76PUNEYTUMAQHDUHZQEVGUDODZVDE2H6ZFN3KWH4OCUQ5UKS";
-
 export const STROOPS_PER_XLM = 10_000_000;
+export const EXPLORER_CONTRACT_URL = `https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}`;
+export const STELLAR_LAB_URL = `https://lab.stellar.org/r/testnet/contract/${CONTRACT_ID}`;
 
-export type AimZone = 0 | 1 | 2; // 0=Left, 1=Center, 2=Right
-export type ShotPowerMode = 0 | 1; // 0=Placed, 1=Power
-export type ShotOutcomeCode = 0 | 1 | 2; // 0=Goal, 1=Saved, 2=Post
+/**
+ * Valid funded Testnet public key used strictly for read-only simulation
+ * before a player connects their own Stellar wallet.
+ */
+export const READ_ONLY_SOURCE =
+  "GBQ7FOK6S3W75KTV6A42R6T57Z7T25W3W3C3T3B54O3X4C6B4R3J3A3S";
+
+export type AimZone = 0 | 1 | 2; // 0 = Izquierda, 1 = Centro (Panenka), 2 = Derecha
+export type ShotPowerMode = 0 | 1; // 0 = Colocado, 1 = Fierrazo
+export type DifficultyMode = 0 | 1; // 0 = Mejenga, 1 = Modo Keylor (1.5x pts)
 
 export interface RawKickRecord {
   kick_number: number;
   aim: number;
   power: number;
   keeper_dive: number;
-  outcome: number;
+  outcome: number; // 0 = Gol, 1 = Atajada, 2 = Travesaño
   points_awarded: number;
 }
 
 export interface RawActiveSeries {
   player: string;
   session_key: string;
+  session_expires_ledger: number;
   with_pot: boolean;
+  difficulty: number;
+  duel_id: bigint;
   entry_paid: bigint;
   kicks_taken: number;
   goals: number;
@@ -45,6 +51,8 @@ export interface RawActiveSeries {
 export interface RawLastRecap {
   player: string;
   with_pot: boolean;
+  difficulty: number;
+  duel_id: bigint;
   goals: number;
   score: number;
   won: boolean;
@@ -77,6 +85,8 @@ export interface RawGlobalStats {
   total_kicks: number;
   total_goals: number;
   prize_pot: bigint;
+  duel_escrow: bigint;
+  total_duels: number;
   entry_fee: bigint;
   token: string;
 }
@@ -84,10 +94,42 @@ export interface RawGlobalStats {
 export interface RawSettleSummary {
   goals: number;
   score: number;
+  difficulty: number;
   won: boolean;
   perfect: boolean;
   payout: bigint;
   career: RawPlayerCareer;
+}
+
+export interface RawDuelMatch {
+  duel_id: bigint;
+  creator: string;
+  challenger?: string;
+  stake: bigint;
+  difficulty: number;
+  status: number; // 0=CreatorPlaying, 1=WaitingChallenger, 2=ChallengerPlaying, 3=Completed, 4=Cancelled
+  creator_goals: number;
+  creator_score: number;
+  creator_kicks: RawKickRecord[];
+  challenger_goals: number;
+  challenger_score: number;
+  challenger_kicks: RawKickRecord[];
+  winner?: string;
+  is_tie: boolean;
+  created_ledger: number;
+  resolved_ledger: number;
+}
+
+export interface RawKickResult {
+  record: RawKickRecord;
+  auto_settled: boolean;
+  final_goals: number;
+  final_score: number;
+  final_won: boolean;
+  final_perfect: boolean;
+  final_payout: bigint;
+  duel_id: bigint;
+  duel_status: number;
 }
 
 interface PenalesContractMethods {
@@ -96,9 +138,35 @@ interface PenalesContractMethods {
     options?: contract.MethodOptions
   ) => Promise<contract.AssembledTransaction<bigint>>;
   start_series: (
-    args: { player: string; with_pot: boolean; session_key: string },
+    args: {
+      player: string;
+      with_pot: boolean;
+      difficulty: number;
+      session_key: string;
+    },
     options?: contract.MethodOptions
   ) => Promise<contract.AssembledTransaction<RawActiveSeries>>;
+  create_duel: (
+    args: {
+      creator: string;
+      stake: bigint;
+      difficulty: number;
+      session_key: string;
+    },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawDuelMatch>>;
+  accept_duel: (
+    args: {
+      challenger: string;
+      duel_id: bigint;
+      session_key: string;
+    },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawDuelMatch>>;
+  cancel_duel: (
+    args: { creator: string; duel_id: bigint },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawDuelMatch>>;
   forfeit_series: (
     args: { player: string },
     options?: contract.MethodOptions
@@ -106,7 +174,7 @@ interface PenalesContractMethods {
   kick: (
     args: { player: string; aim: number; power: number },
     options?: contract.MethodOptions
-  ) => Promise<contract.AssembledTransaction<RawKickRecord>>;
+  ) => Promise<contract.AssembledTransaction<RawKickResult>>;
   settle_series: (
     args: { player: string },
     options?: contract.MethodOptions
@@ -129,6 +197,10 @@ interface PenalesContractMethods {
     args: { player: string },
     options?: contract.MethodOptions
   ) => Promise<contract.AssembledTransaction<RawPlayerCareer>>;
+  get_duel: (
+    args: { duel_id: bigint },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawDuelMatch | undefined>>;
 }
 
 export function stroopsToXlm(stroops: bigint | number): number {
@@ -136,8 +208,8 @@ export function stroopsToXlm(stroops: bigint | number): number {
 }
 
 export function xlmToStroops(xlm: number): bigint {
-  if (!Number.isFinite(xlm) || xlm <= 0) {
-    throw new Error("El monto en XLM debe ser mayor que 0.");
+  if (!Number.isFinite(xlm) || xlm < 0) {
+    throw new Error("El monto en XLM no puede ser negativo.");
   }
   return BigInt(Math.round(xlm * STROOPS_PER_XLM));
 }
@@ -150,11 +222,18 @@ export function shortenAddress(address: string, head = 6, tail = 5): string {
 const CONTRACT_ERROR_MESSAGES: Record<number, string> = {
   1: "Ya tenés una tanda activa en curso. Terminá los 5 tiros o abandonala para abrir otra.",
   2: "No hay ninguna tanda activa abierta para tu cuenta.",
-  3: "Ya completaste los 5 tiros de esta tanda. Hacé clic abajo para liquidar y cobrar.",
+  3: "Ya completaste los 5 tiros de esta tanda.",
   4: "Todavía faltan penales por patear antes de liquidar la tanda.",
   5: "Elegí un ángulo válido (Izquierda, Panenka o Derecha).",
   6: "Elegí un estilo de disparo válido (Colocado o Fierrazo).",
-  7: "El monto en XLM debe ser mayor que cero.",
+  7: "El monto en XLM no es válido.",
+  8: "Elegí una dificultad válida (Mejenga o Modo Keylor).",
+  9: "La llave efímera de esta tanda expiró por ledger. Tocá 'Abandonar tanda' para abrir una nueva.",
+  10: "No encontramos ese Duelo 1v1 en Testnet (puede haber expirado su TTL de 48h).",
+  11: "Este Duelo 1v1 ya no está abierto para nuevos retadores.",
+  12: "No podés aceptar tu propio Duelo 1v1. Compartí el enlace con otro jugador.",
+  13: "Este duelo ya no puede cancelarse porque un retador ya lo aceptó o terminó.",
+  14: "Solo el creador del duelo puede realizar esta acción.",
 };
 
 function mapContractError(errVal: unknown): Error {
@@ -196,11 +275,11 @@ function unwrapContractResult<T>(res: unknown): T {
 }
 
 // =========================================================
-// Ephemeral Match Session Keypair (Zero-Popup Kicks & Settle)
+// Ephemeral Match Session Keypair (Zero-Popup Kicks & Auto-Settle)
 // =========================================================
 
 function sessionStorageKey(player: string): string {
-  return `penales_cr_session_v2_${player}`;
+  return `penales_cr_session_v3_${player}`;
 }
 
 export function getStoredSessionKeypair(
@@ -276,7 +355,9 @@ export async function fetchArenaOverview() {
     totalSeries: Number(global.total_series),
     totalKicks: Number(global.total_kicks),
     totalGoals: Number(global.total_goals),
+    totalDuels: Number(global.total_duels),
     prizePotXlm: stroopsToXlm(global.prize_pot),
+    duelEscrowXlm: stroopsToXlm(global.duel_escrow),
     entryFeeXlm: stroopsToXlm(global.entry_fee),
     leaderboard: leaderboard.map((item) => ({
       player: item.player,
@@ -311,13 +392,19 @@ export async function fetchPlayerState(player: string) {
   };
 }
 
-/**
- * Player signs ONCE with their wallet to open the series, optionally stake 1 XLM,
- * and authorize an ephemeral `sessionKey` inside `Temporary::Series(player)`.
- */
+export async function fetchDuel(
+  duelId: bigint | number
+): Promise<RawDuelMatch | null> {
+  const client = await getClient();
+  const tx = await client.get_duel({ duel_id: BigInt(duelId) });
+  const duel = unwrapContractResult<RawDuelMatch | undefined>(tx.result);
+  return duel ?? null;
+}
+
 export async function startSeriesTx(
   player: string,
   withPot: boolean,
+  difficulty: DifficultyMode,
   sessionKey: string,
   signTransaction: contract.ClientOptions["signTransaction"]
 ): Promise<{ series: RawActiveSeries; txHash: string }> {
@@ -325,6 +412,7 @@ export async function startSeriesTx(
   const tx = await client.start_series({
     player,
     with_pot: withPot,
+    difficulty,
     session_key: sessionKey,
   });
   const sent = await tx.signAndSend();
@@ -334,30 +422,79 @@ export async function startSeriesTx(
   };
 }
 
-/**
- * Executes a penalty kick using the delegated ephemeral session keypair (zero wallet popup!)
- * or falls back to the player's wallet when `session_key === player`.
- */
+export async function createDuelTx(
+  creator: string,
+  stakeXlm: number,
+  difficulty: DifficultyMode,
+  sessionKey: string,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ duel: RawDuelMatch; txHash: string }> {
+  const client = await getClient(creator, signTransaction);
+  const tx = await client.create_duel({
+    creator,
+    stake: xlmToStroops(stakeXlm),
+    difficulty,
+    session_key: sessionKey,
+  });
+  const sent = await tx.signAndSend();
+  return {
+    duel: unwrapContractResult<RawDuelMatch>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
+export async function acceptDuelTx(
+  challenger: string,
+  duelId: bigint | number,
+  sessionKey: string,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ duel: RawDuelMatch; txHash: string }> {
+  const client = await getClient(challenger, signTransaction);
+  const tx = await client.accept_duel({
+    challenger,
+    duel_id: BigInt(duelId),
+    session_key: sessionKey,
+  });
+  const sent = await tx.signAndSend();
+  return {
+    duel: unwrapContractResult<RawDuelMatch>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
+export async function cancelDuelTx(
+  creator: string,
+  duelId: bigint | number,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ duel: RawDuelMatch; txHash: string }> {
+  const client = await getClient(creator, signTransaction);
+  const tx = await client.cancel_duel({
+    creator,
+    duel_id: BigInt(duelId),
+  });
+  const sent = await tx.signAndSend();
+  return {
+    duel: unwrapContractResult<RawDuelMatch>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
 export async function kickPenaltyTx(
   player: string,
   aim: AimZone,
   power: ShotPowerMode,
   signerPublicKey: string,
   signTransaction: contract.ClientOptions["signTransaction"]
-): Promise<{ record: RawKickRecord; txHash: string }> {
+): Promise<{ result: RawKickResult; txHash: string }> {
   const client = await getClient(signerPublicKey, signTransaction);
   const tx = await client.kick({ player, aim, power });
   const sent = await tx.signAndSend();
   return {
-    record: unwrapContractResult<RawKickRecord>(sent.result),
+    result: unwrapContractResult<RawKickResult>(sent.result),
     txHash: sent.sendTransactionResponse?.hash ?? "",
   };
 }
 
-/**
- * Settles a completed 5-kick series using the ephemeral session keypair (zero wallet popup!)
- * while crediting all XLM prizes, trophies, and leaderboard entries strictly to `player`.
- */
 export async function settleSeriesTx(
   player: string,
   signerPublicKey: string,

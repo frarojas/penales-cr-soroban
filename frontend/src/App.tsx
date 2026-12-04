@@ -8,16 +8,22 @@ import {
   Flame,
   Play,
   RotateCcw,
+  Shield,
   Sparkles,
+  Swords,
   Trophy,
   Volume2,
   VolumeX,
   Wallet,
 } from "lucide-react";
 import {
+  acceptDuelTx,
+  cancelDuelTx,
   checkAccountFunded,
+  createDuelTx,
   EXPLORER_CONTRACT_URL,
   fetchArenaOverview,
+  fetchDuel,
   fetchPlayerState,
   forfeitSeriesTx,
   fundTestnetAccount,
@@ -32,7 +38,9 @@ import {
   STELLAR_LAB_URL,
   stroopsToXlm,
   type AimZone,
+  type DifficultyMode,
   type RawActiveSeries,
+  type RawDuelMatch,
   type RawKickRecord,
   type RawLastRecap,
   type RawPlayerCareer,
@@ -53,8 +61,12 @@ import { useStellarWallet } from "./hooks/useStellarWallet";
 import { PitchArena } from "./components/PitchArena";
 import { TtlMonitorPanel } from "./components/TtlMonitorPanel";
 import { CareerAndLeaderboard } from "./components/CareerAndLeaderboard";
+import {
+  MatchSummaryModal,
+  type MatchSummaryData,
+} from "./components/MatchSummaryModal";
 
-type ArenaPlayMode = "warmup" | "free" | "pot";
+type ArenaPlayMode = "warmup" | "free" | "pot" | "duel";
 
 interface UiNotice {
   kind: "success" | "error";
@@ -69,40 +81,71 @@ interface WarmupSeriesState {
   streak: number;
 }
 
+/**
+ * Mirrors the on-chain Soroban `engine.rs` physics, adaptive tactical keeper reads,
+ * and Modo Keylor (1.5x score) rules for instant Práctica Libre play.
+ */
 function simulateWarmupKick(
-  kickNumber: number,
+  priorKicks: RawKickRecord[],
   aim: AimZone,
   power: ShotPowerMode,
+  difficulty: DifficultyMode,
   currentStreak: number
 ): { record: RawKickRecord; nextStreak: number } {
-  const keeperDive = Math.floor(Math.random() * 3) as AimZone;
-  const roll = Math.floor(Math.random() * 100);
+  const kickNumber = priorKicks.length + 1;
+  const readRoll = Math.floor(Math.random() * 100) + 1;
+  const fallback = Math.floor(Math.random() * 3);
 
+  let keeperDive = fallback as AimZone;
+  if (priorKicks.length >= 2) {
+    const last = priorKicks[priorKicks.length - 1].aim;
+    const prev = priorKicks[priorKicks.length - 2].aim;
+    if (last === prev) {
+      const readPct = difficulty === 1 ? 70 : 52;
+      keeperDive = (
+        readRoll <= readPct ? last : (last + 1 + (fallback % 2)) % 3
+      ) as AimZone;
+    }
+  } else if (difficulty === 1 && priorKicks.length >= 1) {
+    const last = priorKicks[priorKicks.length - 1].aim;
+    keeperDive = (
+      readRoll <= 46 ? last : (last + 1 + (fallback % 2)) % 3
+    ) as AimZone;
+  }
+
+  const roll = Math.floor(Math.random() * 100) + 1;
+  const sameZone = aim === keeperDive;
   let outcome: 0 | 1 | 2 = 1;
   let basePoints = 0;
 
   if (power === 0) {
-    if (aim === keeperDive) {
+    if (sameZone || (difficulty === 1 && roll > 90)) {
       outcome = 1;
     } else {
       outcome = 0;
       basePoints = aim === 1 ? 120 : 100;
     }
-  } else if (aim === keeperDive) {
-    if (roll < 40) {
+  } else {
+    const handBreak = difficulty === 1 ? 25 : 40;
+    const onTarget = difficulty === 1 ? 82 : 85;
+    if (sameZone) {
+      if (roll <= handBreak) {
+        outcome = 0;
+        basePoints = 160;
+      } else {
+        outcome = 1;
+      }
+    } else if (roll <= onTarget) {
       outcome = 0;
       basePoints = 160;
     } else {
-      outcome = 1;
+      outcome = 2;
     }
-  } else if (roll < 85) {
-    outcome = 0;
-    basePoints = 160;
-  } else {
-    outcome = 2;
   }
 
-  const pointsAwarded = outcome === 0 ? basePoints + currentStreak * 25 : 0;
+  const rawPts = outcome === 0 ? basePoints + currentStreak * 25 : 0;
+  const pointsAwarded =
+    difficulty === 1 ? Math.floor((rawPts * 3) / 2) : rawPts;
   const nextStreak = outcome === 0 ? currentStreak + 1 : 0;
 
   return {
@@ -118,9 +161,22 @@ function simulateWarmupKick(
   };
 }
 
+function readDuelIdFromUrl(): bigint | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("duel");
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  try {
+    const val = BigInt(raw);
+    return val > 0n ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const wallet = useStellarWallet();
   const sessionKpRef = useRef<StellarSdk.Keypair | null>(null);
+  const summaryTimerRef = useRef<number | null>(null);
 
   const [muted, setMuted] = useState<boolean>(() => {
     try {
@@ -130,7 +186,19 @@ export function App() {
     }
   });
 
-  const [arenaMode, setArenaMode] = useState<ArenaPlayMode>("warmup");
+  const [arenaMode, setArenaMode] = useState<ArenaPlayMode>(() =>
+    readDuelIdFromUrl() ? "duel" : "warmup"
+  );
+  const [difficulty, setDifficulty] = useState<DifficultyMode>(0);
+  const [duelStakeXlm, setDuelStakeXlm] = useState<number>(1);
+  const [activeDuel, setActiveDuel] = useState<RawDuelMatch | null>(null);
+  const [urlDuelId, setUrlDuelId] = useState<bigint | null>(() =>
+    readDuelIdFromUrl()
+  );
+  const [summaryModal, setSummaryModal] = useState<MatchSummaryData | null>(
+    null
+  );
+
   const [warmup, setWarmup] = useState<WarmupSeriesState>({
     kicks: [],
     goals: 0,
@@ -173,6 +241,20 @@ export function App() {
 
   useEffect(() => {
     installGlobalAudioUnlock();
+    return () => {
+      if (summaryTimerRef.current) {
+        window.clearTimeout(summaryTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleSummaryModal = useCallback((data: MatchSummaryData) => {
+    if (summaryTimerRef.current) {
+      window.clearTimeout(summaryTimerRef.current);
+    }
+    summaryTimerRef.current = window.setTimeout(() => {
+      setSummaryModal(data);
+    }, 1850);
   }, []);
 
   const toggleMute = () => {
@@ -185,7 +267,6 @@ export function App() {
         // Ignore storage restrictions
       }
       if (!next) {
-        // Immediate audio feedback so the player confirms sound is active
         playWhistleSound(false);
       }
       return next;
@@ -193,13 +274,15 @@ export function App() {
   };
 
   const refreshAll = useCallback(
-    async (playerAddr?: string | null) => {
+    async (playerAddr?: string | null, duelToLoad?: bigint | null) => {
       const addr = playerAddr ?? wallet.address;
+      const targetDuelId = duelToLoad ?? urlDuelId;
       setIsLoadingTtl(true);
       try {
-        const [arena, ttl] = await Promise.all([
+        const [arena, ttl, fetchedDuel] = await Promise.all([
           fetchArenaOverview(),
           inspectContractTtls(addr),
+          targetDuelId ? fetchDuel(targetDuelId).catch(() => null) : Promise.resolve(null),
         ]);
         setPrizePotXlm(arena.prizePotXlm);
         setEntryFeeXlm(arena.entryFeeXlm);
@@ -208,6 +291,9 @@ export function App() {
         setLeaderboard(arena.leaderboard);
         setOverviewLoaded(true);
         setTtlSnapshot(ttl);
+        if (fetchedDuel) {
+          setActiveDuel(fetchedDuel);
+        }
 
         if (addr) {
           sessionKpRef.current = getStoredSessionKeypair(addr);
@@ -222,7 +308,19 @@ export function App() {
           setCareer(pState.career);
 
           if (pState.activeSeries) {
-            setArenaMode(pState.activeSeries.with_pot ? "pot" : "free");
+            setDifficulty((pState.activeSeries.difficulty === 1 ? 1 : 0) as DifficultyMode);
+            if (pState.activeSeries.duel_id > 0n) {
+              setArenaMode("duel");
+              const d = await fetchDuel(pState.activeSeries.duel_id).catch(
+                () => null
+              );
+              if (d) {
+                setActiveDuel(d);
+                setUrlDuelId(d.duel_id);
+              }
+            } else {
+              setArenaMode(pState.activeSeries.with_pot ? "pot" : "free");
+            }
           }
         } else {
           sessionKpRef.current = null;
@@ -238,7 +336,7 @@ export function App() {
         setIsLoadingTtl(false);
       }
     },
-    [wallet.address]
+    [wallet.address, urlDuelId]
   );
 
   useEffect(() => {
@@ -282,6 +380,7 @@ export function App() {
     setWarmup({ kicks: [], goals: 0, score: 0, streak: 0 });
     setLastKick(null);
     setShotSeq(0);
+    setSummaryModal(null);
   };
 
   const handleSelectMode = (nextMode: ArenaPlayMode) => {
@@ -293,7 +392,7 @@ export function App() {
     setShotSeq(0);
   };
 
-  const handleFriendbot = async () => {
+  const handleFriendbotFund = async () => {
     if (!wallet.address || busyOp) return;
     setBusyOp("friendbot");
     setNotice(null);
@@ -302,7 +401,7 @@ export function App() {
       await refreshAll(wallet.address);
       setNotice({
         kind: "success",
-        text: "Friendbot acreditó 10,000 XLM de prueba en tu wallet Testnet.",
+        text: "¡Listo! Friendbot acreditó 10,000 XLM de prueba en tu wallet Testnet.",
       });
     } catch (err) {
       setNotice({
@@ -327,13 +426,13 @@ export function App() {
     setBusyOp("start");
     setNotice(null);
     try {
-      // Prepare & auto-fund ephemeral session keypair on Testnet so all 5 kicks + settle run popup-free!
       const sessionKp = await getOrCreateFundedSessionKeypair(wallet.address);
       sessionKpRef.current = sessionKp;
 
       const { series, txHash } = await startSeriesTx(
         wallet.address,
         withPot,
+        difficulty,
         sessionKp.publicKey(),
         wallet.signTransaction
       );
@@ -346,8 +445,8 @@ export function App() {
       setNotice({
         kind: "success",
         text: withPot
-          ? `¡Tanda por el Pozo lista (${entryFeeXlm.toFixed(2)} XLM)! Ya podés patear los 5 penales seguidos SIN volver a firmar.`
-          : "¡Tanda Oficial lista! Ya podés arrastrar el balón y patear los 5 penales seguidos SIN volver a firmar.",
+          ? `¡Tanda por el Pozo lista (${entryFeeXlm.toFixed(2)} XLM · ${difficulty === 1 ? "Modo Keylor 1.5×" : "Mejenga"})! Pateá los 5 penales SIN volver a firmar — el 5.º liquida automáticamente.`
+          : `¡Tanda Oficial lista (${difficulty === 1 ? "Modo Keylor 1.5×" : "Mejenga"})! Pateá los 5 penales seguidos SIN volver a firmar.`,
         txHash,
       });
     } catch (err) {
@@ -357,6 +456,131 @@ export function App() {
           err instanceof Error
             ? err.message
             : "No se pudo abrir la tanda en Stellar Testnet.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleCreateDuel = async () => {
+    unlockStadiumAudio();
+    if (!wallet.address) {
+      await wallet.connect();
+      return;
+    }
+    if (busyOp) return;
+    setBusyOp("duel-create");
+    setNotice(null);
+    try {
+      const sessionKp = await getOrCreateFundedSessionKeypair(wallet.address);
+      sessionKpRef.current = sessionKp;
+
+      const { duel, txHash } = await createDuelTx(
+        wallet.address,
+        duelStakeXlm,
+        difficulty,
+        sessionKp.publicKey(),
+        wallet.signTransaction
+      );
+      playWhistleSound(muted);
+      setActiveDuel(duel);
+      setUrlDuelId(duel.duel_id);
+      if (typeof window !== "undefined") {
+        const u = new URL(window.location.href);
+        u.searchParams.set("duel", String(duel.duel_id));
+        window.history.replaceState({}, "", u.toString());
+      }
+      setArenaMode("duel");
+      setLastKick(null);
+      setShotSeq(0);
+      await refreshAll(wallet.address, duel.duel_id);
+      setNotice({
+        kind: "success",
+        text: `¡Duelo 1v1 #${String(duel.duel_id)} creado (${duelStakeXlm.toFixed(0)} XLM)! Pateá tus 5 penales sin popups y al terminar recibirás tu enlace para retar a un amigo.`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo crear el Duelo 1v1 en Testnet.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleAcceptDuel = async (duelToAccept: RawDuelMatch) => {
+    unlockStadiumAudio();
+    if (!wallet.address) {
+      await wallet.connect();
+      return;
+    }
+    if (busyOp) return;
+    setBusyOp("duel-accept");
+    setNotice(null);
+    try {
+      const sessionKp = await getOrCreateFundedSessionKeypair(wallet.address);
+      sessionKpRef.current = sessionKp;
+
+      const { duel, txHash } = await acceptDuelTx(
+        wallet.address,
+        duelToAccept.duel_id,
+        sessionKp.publicKey(),
+        wallet.signTransaction
+      );
+      playWhistleSound(muted);
+      setActiveDuel(duel);
+      setDifficulty((duel.difficulty === 1 ? 1 : 0) as DifficultyMode);
+      setArenaMode("duel");
+      setLastKick(null);
+      setShotSeq(0);
+      await refreshAll(wallet.address, duel.duel_id);
+      setNotice({
+        kind: "success",
+        text: `¡Reto aceptado (Duelo #${String(duel.duel_id)})! Superá ${duel.creator_goals} goles (${duel.creator_score} pts) en 5 penales sin popups.`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo aceptar el Duelo 1v1.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleCancelDuel = async (duelId: bigint) => {
+    unlockStadiumAudio();
+    if (!wallet.address || busyOp) return;
+    setBusyOp("duel-cancel");
+    setNotice(null);
+    try {
+      const { duel, txHash } = await cancelDuelTx(
+        wallet.address,
+        duelId,
+        wallet.signTransaction
+      );
+      setActiveDuel(duel);
+      await refreshAll(wallet.address, duelId);
+      setNotice({
+        kind: "success",
+        text: `Duelo #${String(duelId)} cancelado y apuesta devuelta a tu wallet.`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo cancelar el duelo.",
       });
     } finally {
       setBusyOp(null);
@@ -377,24 +601,41 @@ export function App() {
       if (busyOp || warmup.kicks.length >= 5) return;
       setBusyOp("warmup-kick");
 
-      const nextNum = warmup.kicks.length + 1;
       const { record, nextStreak } = simulateWarmupKick(
-        nextNum,
+        warmup.kicks,
         aim,
         power,
+        difficulty,
         warmup.streak
       );
 
+      const nextKicks = [...warmup.kicks, record];
+      const nextGoals = warmup.goals + (record.outcome === 0 ? 1 : 0);
+      const nextScore = warmup.score + record.points_awarded;
+
       window.setTimeout(() => {
-        setWarmup((prev) => ({
-          kicks: [...prev.kicks, record],
-          goals: prev.goals + (record.outcome === 0 ? 1 : 0),
-          score: prev.score + record.points_awarded,
+        setWarmup({
+          kicks: nextKicks,
+          goals: nextGoals,
+          score: nextScore,
           streak: nextStreak,
-        }));
+        });
         setLastKick(record);
         setShotSeq((n) => n + 1);
         setBusyOp(null);
+
+        if (nextKicks.length >= 5) {
+          scheduleSummaryModal({
+            mode: "warmup",
+            difficulty,
+            goals: nextGoals,
+            score: nextScore,
+            won: nextGoals >= 3,
+            perfect: nextGoals === 5,
+            payoutXlm: 0,
+            kicks: nextKicks,
+          });
+        }
       }, 50);
       return;
     }
@@ -414,27 +655,66 @@ export function App() {
       return;
     }
 
+    const priorKicksSnapshot = [...activeSeries.kicks];
+    const seriesWithPot = activeSeries.with_pot;
+    const seriesDifficulty = (
+      activeSeries.difficulty === 1 ? 1 : 0
+    ) as DifficultyMode;
+
     setBusyOp("kick");
     setNotice(null);
 
     try {
-      const { record, txHash } = await kickPenaltyTx(
+      const { result, txHash } = await kickPenaltyTx(
         wallet.address,
         aim,
         power,
         signer.signerPublicKey,
         signer.signTransaction
       );
-      setLastKick(record);
+      setLastKick(result.record);
       setShotSeq((n) => n + 1);
-      await refreshAll(wallet.address);
 
-      if (record.kick_number === 5) {
+      const resolvedDuel =
+        result.duel_id > 0n
+          ? await fetchDuel(result.duel_id).catch(() => null)
+          : null;
+      if (resolvedDuel) {
+        setActiveDuel(resolvedDuel);
+      }
+
+      await refreshAll(wallet.address, result.duel_id > 0n ? result.duel_id : null);
+
+      if (result.auto_settled) {
+        const payoutXlm = stroopsToXlm(result.final_payout);
+        const allFiveKicks = [...priorKicksSnapshot, result.record];
+        const summaryMode: MatchSummaryData["mode"] =
+          result.duel_id > 0n ? "duel" : seriesWithPot ? "pot" : "free";
+
+        scheduleSummaryModal({
+          mode: summaryMode,
+          difficulty: seriesDifficulty,
+          goals: result.final_goals,
+          score: result.final_score,
+          won: result.final_won,
+          perfect: result.final_perfect,
+          payoutXlm,
+          kicks: allFiveKicks,
+          txHash,
+          duel: resolvedDuel,
+          playerAddress: wallet.address,
+        });
+
         setNotice({
           kind: "success",
-          text: signer.isSessionKey
-            ? "¡5 penales completados! Hacé clic abajo para cobrar tu premio XLM y grabar tus trofeos sin volver a firmar."
-            : "¡Completaste los 5 penales! Cerrá la tanda abajo para guardar tus trofeos y cobrar tu premio XLM.",
+          text:
+            result.duel_id > 0n
+              ? result.duel_status === 1
+                ? `¡5 penales completados! Duelo #${String(result.duel_id)} listo para compartir (${result.final_goals}/5 goles · ${result.final_score} pts).`
+                : `¡Duelo #${String(result.duel_id)} resuelto automáticamente en Soroban!`
+              : payoutXlm > 0
+                ? `¡Auto-liquidado en el 5.º penal! Ganaste ${payoutXlm.toFixed(2)} XLM (${result.final_goals}/5 goles · ${result.final_score} pts).`
+                : `¡Tanda auto-liquidada en el 5.º penal! Récord guardado (${result.final_goals}/5 goles · ${result.final_score} pts).`,
           txHash,
         });
       }
@@ -451,7 +731,7 @@ export function App() {
     }
   };
 
-  const handleSettle = async () => {
+  const handleSettleFallback = async () => {
     unlockStadiumAudio();
     if (!wallet.address || !activeSeries || busyOp) return;
 
@@ -472,16 +752,17 @@ export function App() {
         signer.signerPublicKey,
         signer.signTransaction
       );
-      const wonXlm = stroopsToXlm(summary.payout);
-      playWhistleSound(muted);
+      const payoutXlm = stroopsToXlm(summary.payout);
       setActiveSeries(null);
+      setLastKick(null);
+      setShotSeq(0);
       await refreshAll(wallet.address);
       setNotice({
         kind: "success",
         text:
-          wonXlm > 0
-            ? `¡Campeón ${summary.goals}/5! Cobraste ${wonXlm.toFixed(2)} XLM directo a tu wallet y tu llave temporal quedó revocada.`
-            : `Tanda oficial registrada (${summary.goals}/5 goles · ${summary.score} pts). Tu historial renovó su TTL a 120 días y se revocó la sesión temporal.`,
+          payoutXlm > 0
+            ? `¡Tanda liquidada! Ganaste ${payoutXlm.toFixed(2)} XLM.`
+            : `¡Tanda liquidada! ${summary.goals}/5 goles (${summary.score} pts).`,
         txHash,
       });
     } catch (err) {
@@ -490,7 +771,7 @@ export function App() {
         text:
           err instanceof Error
             ? err.message
-            : "No se pudo cerrar la tanda en Soroban.",
+            : "No se pudo liquidar la tanda en Soroban.",
       });
     } finally {
       setBusyOp(null);
@@ -564,6 +845,12 @@ export function App() {
   };
 
   const isWarmupActive = arenaMode === "warmup" && !activeSeries;
+  const displayedDifficulty: DifficultyMode = activeSeries
+    ? ((activeSeries.difficulty === 1 ? 1 : 0) as DifficultyMode)
+    : arenaMode === "duel" && activeDuel && activeDuel.status === 1
+      ? ((activeDuel.difficulty === 1 ? 1 : 0) as DifficultyMode)
+      : difficulty;
+
   const displayedKicks = isWarmupActive
     ? warmup.kicks
     : (activeSeries?.kicks ?? []);
@@ -590,6 +877,16 @@ export function App() {
         activeSeries.session_key
   );
 
+  const isIncomingOpenDuel = Boolean(
+    arenaMode === "duel" &&
+      !activeSeries &&
+      activeDuel &&
+      activeDuel.status === 1
+  );
+  const isOwnOpenDuel = Boolean(
+    isIncomingOpenDuel && wallet.address && activeDuel?.creator === wallet.address
+  );
+
   const jackpotPreviewText =
     prizePotXlm !== null
       ? `${Math.max(entryFeeXlm * 2.5, prizePotXlm / 2).toFixed(2)} XLM`
@@ -597,17 +894,47 @@ export function App() {
 
   const statusPrompt = isWarmupActive
     ? warmupFinished
-      ? `¡Calentamiento terminado (${warmup.goals}/5 goles · ${warmup.score} pts)! Reiniciá o pasá a jugar por el Pozo XLM abajo`
-      : "Presioná y arrastrá desde el balón hacia el arco para apuntar y soltá para patear"
+      ? `¡Calentamiento terminado (${warmup.goals}/5 goles · ${warmup.score} pts)! Reiniciá o pasá a jugar en Stellar Testnet`
+      : displayedDifficulty === 1
+        ? "Modo Keylor (1.5× pts): el portero lee patrones repetidos · Arrastrá el balón y variá las esquinas"
+        : "Presioná y arrastrá desde el balón hacia el arco para apuntar y soltá para patear"
     : activeSeries
-      ? onChainComplete
-        ? `¡Tanda 5/5 terminada (${activeSeries.goals}/5 goles)! Tocá abajo para cobrar y guardar tu récord`
+      ? activeSeries.duel_id > 0n
+        ? `Duelo 1v1 #${String(activeSeries.duel_id)} · Penal #${activeSeries.kicks_taken + 1} de 5 (Sin popups · 5.º resuelve automático)`
         : hasLocalSessionKey
-          ? `Penal #${activeSeries.kicks_taken + 1} de 5 (Sesión rápida sin popups) · Arrastrá el balón hacia el arco y soltá`
+          ? `Penal #${activeSeries.kicks_taken + 1} de 5 (Sin popups · el 5.º liquida y paga solo) · Arrastrá y soltá`
           : `Penal #${activeSeries.kicks_taken + 1} de 5 · Arrastrá desde el balón hacia el arco y soltá`
-      : arenaMode === "pot"
-        ? `Firmás 1 sola vez abajo para abrir la tanda (${entryFeeXlm.toFixed(0)} XLM) y patear los 5 penales sin popups`
-        : "Firmás 1 sola vez abajo para abrir tu tanda Oficial Libre (0 XLM) y patear los 5 penales sin popups";
+      : arenaMode === "duel"
+        ? isIncomingOpenDuel && activeDuel
+          ? isOwnOpenDuel
+            ? `Tu Duelo #${String(activeDuel.duel_id)} espera rival (${activeDuel.creator_goals}/5 · ${activeDuel.creator_score} pts). Copiá el enlace o cancelalo abajo`
+            : `¡Te retó ${shortenAddress(activeDuel.creator, 4, 4)}! Meta: ${activeDuel.creator_goals}/5 (${activeDuel.creator_score} pts) · Apuesta: ${stroopsToXlm(activeDuel.stake).toFixed(2)} XLM`
+          : "Creá un Duelo 1v1 on-chain, pateá tus 5 penales y compartí el enlace para retar a un amigo"
+        : arenaMode === "pot"
+          ? `Firmás 1 sola vez abajo (${entryFeeXlm.toFixed(0)} XLM) · Pateás los 5 penales sin popups y cobrás automático en el 5.º`
+          : "Firmás 1 sola vez abajo (0 XLM) · Pateás los 5 penales sin popups y tu récord se guarda solo en el 5.º";
+
+  const activeModeTagClass = activeSeries
+    ? activeSeries.duel_id > 0n
+      ? "duel"
+      : activeSeries.with_pot
+        ? "pot"
+        : "free"
+    : arenaMode;
+
+  const activeModeTagLabel = activeSeries
+    ? activeSeries.duel_id > 0n
+      ? `Duelo #${String(activeSeries.duel_id)} · Sin Popups`
+      : activeSeries.with_pot
+        ? "Pozo · Auto-Cobro"
+        : "Libre · Auto-Cierre"
+    : arenaMode === "warmup"
+      ? "Calentamiento"
+      : arenaMode === "duel"
+        ? "Duelo 1v1"
+        : arenaMode === "pot"
+          ? "Modo Pozo"
+          : "Modo Libre";
 
   return (
     <div className="game-page">
@@ -618,24 +945,8 @@ export function App() {
         <header className="broadcast-bar">
           <div className="broadcast-brand">
             <h1 className="stadium-wordmark">Tanda de Penales CR</h1>
-            <span
-              className={`mode-live-tag mode-live-tag--${
-                activeSeries
-                  ? activeSeries.with_pot
-                    ? "pot"
-                    : "free"
-                  : arenaMode
-              }`}
-            >
-              {activeSeries
-                ? activeSeries.with_pot
-                  ? "Pozo · Sin Popups"
-                  : "Libre · Sin Popups"
-                : arenaMode === "warmup"
-                  ? "Calentamiento"
-                  : arenaMode === "pot"
-                    ? "Modo Pozo"
-                    : "Modo Libre"}
+            <span className={`mode-live-tag mode-live-tag--${activeModeTagClass}`}>
+              {activeModeTagLabel}
             </span>
           </div>
 
@@ -709,12 +1020,11 @@ export function App() {
             <button
               type="button"
               className="btn-icon-stadium"
-              aria-pressed={muted}
+              onClick={toggleMute}
               aria-label={
-                muted ? "Activar sonido de estadio" : "Silenciar sonido de estadio"
+                muted ? "Activar efectos de sonido" : "Silenciar efectos de sonido"
               }
               title={muted ? "Activar sonido" : "Silenciar sonido"}
-              onClick={toggleMute}
             >
               {muted ? (
                 <VolumeX size={18} strokeWidth={2.2} aria-hidden="true" />
@@ -723,20 +1033,16 @@ export function App() {
               )}
             </button>
 
-            {wallet.address && (
+            {wallet.address && (accountFunded === false || xlmBalance < 5) && (
               <button
                 type="button"
                 className="btn-friendbot-pill"
                 disabled={busyOp === "friendbot"}
-                onClick={() => void handleFriendbot()}
+                onClick={() => void handleFriendbotFund()}
               >
-                <Sparkles size={14} strokeWidth={2.2} aria-hidden="true" />
+                <Sparkles size={14} strokeWidth={2.3} aria-hidden="true" />
                 <span>
-                  {busyOp === "friendbot"
-                    ? "Cargando…"
-                    : accountFunded === false
-                      ? "Activar XLM Gratis"
-                      : `${xlmBalance.toFixed(0)} XLM · +Recargar`}
+                  {busyOp === "friendbot" ? "Fondeando…" : "+10,000 XLM"}
                 </span>
               </button>
             )}
@@ -749,9 +1055,11 @@ export function App() {
             >
               <Wallet size={16} strokeWidth={2.2} aria-hidden="true" />
               <span>
-                {wallet.address
-                  ? shortenAddress(wallet.address, 5, 4)
-                  : "Conectar Wallet"}
+                {wallet.isConnecting
+                  ? "Cargando…"
+                  : wallet.address
+                    ? shortenAddress(wallet.address, 5, 4)
+                    : "Conectar Wallet"}
               </span>
             </button>
           </div>
@@ -796,6 +1104,7 @@ export function App() {
         <PitchArena
           canShootNow={canShootNow}
           isWarmupMode={isWarmupActive}
+          difficulty={displayedDifficulty}
           selectedAim={selectedAim}
           selectedPower={selectedPower}
           onSelectAim={setSelectedAim}
@@ -817,58 +1126,123 @@ export function App() {
         />
 
         <div className="pitch-dock">
-          <div
-            className="dock-mode-tabs"
-            role="tablist"
-            aria-label="Seleccionar modo de juego"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={isWarmupActive}
-              disabled={Boolean(activeSeries)}
-              className={`dock-tab${isWarmupActive ? " dock-tab--active" : ""}`}
-              onClick={() => handleSelectMode("warmup")}
+          <div className="dock-left-cluster">
+            <div
+              className="dock-mode-tabs"
+              role="tablist"
+              aria-label="Seleccionar modo de juego"
             >
-              <strong>Calentamiento</strong>
-              <span>Práctica sin wallet</span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isWarmupActive}
+                disabled={Boolean(activeSeries)}
+                className={`dock-tab${isWarmupActive ? " dock-tab--active" : ""}`}
+                onClick={() => handleSelectMode("warmup")}
+              >
+                <strong>Práctica</strong>
+                <span>Sin wallet</span>
+              </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={
-                activeSeries ? !activeSeries.with_pot : arenaMode === "free"
-              }
-              disabled={Boolean(activeSeries && activeSeries.with_pot)}
-              className={`dock-tab${
-                (activeSeries ? !activeSeries.with_pot : arenaMode === "free")
-                  ? " dock-tab--active"
-                  : ""
-              }`}
-              onClick={() => handleSelectMode("free")}
-            >
-              <strong>Libre (0 XLM)</strong>
-              <span>1 firma · 5 tiros fluidos</span>
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={
+                  activeSeries
+                    ? !activeSeries.with_pot && activeSeries.duel_id === 0n
+                    : arenaMode === "free"
+                }
+                disabled={Boolean(
+                  activeSeries &&
+                    (activeSeries.with_pot || activeSeries.duel_id > 0n)
+                )}
+                className={`dock-tab${
+                  (
+                    activeSeries
+                      ? !activeSeries.with_pot && activeSeries.duel_id === 0n
+                      : arenaMode === "free"
+                  )
+                    ? " dock-tab--active"
+                    : ""
+                }`}
+                onClick={() => handleSelectMode("free")}
+              >
+                <strong>Libre (0 XLM)</strong>
+                <span>1 firma · auto</span>
+              </button>
 
-            <button
-              type="button"
-              role="tab"
-              aria-selected={
-                activeSeries ? activeSeries.with_pot : arenaMode === "pot"
-              }
-              disabled={Boolean(activeSeries && !activeSeries.with_pot)}
-              className={`dock-tab dock-tab--pot${
-                (activeSeries ? activeSeries.with_pot : arenaMode === "pot")
-                  ? " dock-tab--active"
-                  : ""
-              }`}
-              onClick={() => handleSelectMode("pot")}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={
+                  activeSeries ? activeSeries.with_pot : arenaMode === "pot"
+                }
+                disabled={Boolean(activeSeries && !activeSeries.with_pot)}
+                className={`dock-tab dock-tab--pot${
+                  (activeSeries ? activeSeries.with_pot : arenaMode === "pot")
+                    ? " dock-tab--active"
+                    : ""
+                }`}
+                onClick={() => handleSelectMode("pot")}
+              >
+                <strong>Pozo ({entryFeeXlm.toFixed(0)} XLM)</strong>
+                <span>5/5: {jackpotPreviewText}</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={
+                  activeSeries
+                    ? activeSeries.duel_id > 0n
+                    : arenaMode === "duel"
+                }
+                disabled={Boolean(activeSeries && activeSeries.duel_id === 0n)}
+                className={`dock-tab dock-tab--duel${
+                  (
+                    activeSeries
+                      ? activeSeries.duel_id > 0n
+                      : arenaMode === "duel"
+                  )
+                    ? " dock-tab--active"
+                    : ""
+                }`}
+                onClick={() => handleSelectMode("duel")}
+              >
+                <strong>Duelo 1v1</strong>
+                <span>Reto con link</span>
+              </button>
+            </div>
+
+            {/* Difficulty Toggle: Mejenga vs Modo Keylor (1.5x pts) */}
+            <div
+              className="difficulty-toggle"
+              role="group"
+              aria-label="Dificultad del arquero"
             >
-              <strong>Pozo ({entryFeeXlm.toFixed(0)} XLM)</strong>
-              <span>5/5 gana {jackpotPreviewText}</span>
-            </button>
+              <button
+                type="button"
+                disabled={Boolean(activeSeries) || isIncomingOpenDuel}
+                className={`difficulty-btn${
+                  displayedDifficulty === 0 ? " difficulty-btn--active" : ""
+                }`}
+                onClick={() => setDifficulty(0)}
+              >
+                Mejenga
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(activeSeries) || isIncomingOpenDuel}
+                className={`difficulty-btn difficulty-btn--keylor${
+                  displayedDifficulty === 1 ? " difficulty-btn--active" : ""
+                }`}
+                onClick={() => setDifficulty(1)}
+                title="Portero táctico que lee patrones repetidos y premia con 1.5× puntaje"
+              >
+                <Shield size={13} strokeWidth={2.4} aria-hidden="true" />
+                <span>Keylor 1.5×</span>
+              </button>
+            </div>
           </div>
 
           <div className="dock-cta-zone">
@@ -877,15 +1251,13 @@ export function App() {
                 type="button"
                 className="btn-primary-dock btn-primary-dock--settle"
                 disabled={busyOp === "settle"}
-                onClick={() => void handleSettle()}
+                onClick={() => void handleSettleFallback()}
               >
                 <CheckCircle2 size={19} strokeWidth={2.3} aria-hidden="true" />
                 <span>
                   {busyOp === "settle"
-                    ? "Liquidando en Soroban…"
-                    : activeSeries.with_pot && activeSeries.goals >= 3
-                      ? `Cobrar Premio XLM (${activeSeries.goals}/5)`
-                      : `Guardar Récord Oficial (${activeSeries.goals}/5)`}
+                    ? "Liquidando…"
+                    : `Cobrar y Guardar (${activeSeries.goals}/5)`}
                 </span>
               </button>
             ) : activeSeries ? (
@@ -906,7 +1278,7 @@ export function App() {
                 >
                   <RotateCcw size={15} strokeWidth={2.2} aria-hidden="true" />
                   <span>
-                    {busyOp === "forfeit" ? "Saliendo…" : "Abandonar tanda"}
+                    {busyOp === "forfeit" ? "Saliendo…" : "Abandonar"}
                   </span>
                 </button>
               </div>
@@ -929,19 +1301,125 @@ export function App() {
                 >
                   <span>
                     {prizePotXlm !== null
-                      ? `Competir por ${prizePotXlm.toFixed(2)} XLM`
-                      : "Competir por el Pozo XLM"}
+                      ? `Jugar Pozo (${prizePotXlm.toFixed(0)} XLM)`
+                      : "Competir por el Pozo"}
                   </span>
                   <ArrowRight size={18} strokeWidth={2.4} aria-hidden="true" />
                 </button>
               </div>
+            ) : arenaMode === "duel" ? (
+              <div className="start-series-zone">
+                {isIncomingOpenDuel && activeDuel ? (
+                  isOwnOpenDuel ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-primary-dock"
+                        onClick={() =>
+                          setSummaryModal({
+                            mode: "duel",
+                            difficulty: (activeDuel.difficulty === 1 ? 1 : 0) as DifficultyMode,
+                            goals: activeDuel.creator_goals,
+                            score: activeDuel.creator_score,
+                            won: activeDuel.creator_goals >= 3,
+                            perfect: activeDuel.creator_goals === 5,
+                            payoutXlm: 0,
+                            kicks: activeDuel.creator_kicks,
+                            duel: activeDuel,
+                            playerAddress: wallet.address,
+                          })
+                        }
+                      >
+                        <Swords size={17} strokeWidth={2.3} aria-hidden="true" />
+                        <span>Compartir Duelo #{String(activeDuel.duel_id)}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-dock-ghost"
+                        disabled={busyOp === "duel-cancel"}
+                        onClick={() => void handleCancelDuel(activeDuel.duel_id)}
+                      >
+                        <span>
+                          {busyOp === "duel-cancel"
+                            ? "Cancelando…"
+                            : "Cancelar y recuperar XLM"}
+                        </span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-primary-dock btn-primary-dock--settle"
+                        disabled={busyOp === "duel-accept"}
+                        onClick={() => void handleAcceptDuel(activeDuel)}
+                      >
+                        <Swords size={18} strokeWidth={2.4} aria-hidden="true" />
+                        <span>
+                          {busyOp === "duel-accept"
+                            ? "Aceptando reto…"
+                            : !wallet.address
+                              ? "Conectar para Aceptar Duelo"
+                              : `Aceptar Duelo #${String(activeDuel.duel_id)} (${stroopsToXlm(activeDuel.stake).toFixed(0)} XLM)`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-dock-ghost"
+                        onClick={() => {
+                          setActiveDuel(null);
+                          setUrlDuelId(null);
+                          if (typeof window !== "undefined") {
+                            const u = new URL(window.location.href);
+                            u.searchParams.delete("duel");
+                            window.history.replaceState({}, "", u.toString());
+                          }
+                        }}
+                      >
+                        <span>Crear nuevo</span>
+                      </button>
+                    </>
+                  )
+                ) : (
+                  <>
+                    <div
+                      className="duel-stake-pills"
+                      role="group"
+                      aria-label="Apuesta del duelo"
+                    >
+                      {[0, 1, 5].map((amt) => (
+                        <button
+                          key={amt}
+                          type="button"
+                          className={`duel-stake-pill${
+                            duelStakeXlm === amt ? " duel-stake-pill--active" : ""
+                          }`}
+                          onClick={() => setDuelStakeXlm(amt)}
+                        >
+                          {amt === 0 ? "Amistoso" : `${amt} XLM`}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-primary-dock"
+                      disabled={busyOp === "duel-create"}
+                      onClick={() => void handleCreateDuel()}
+                    >
+                      <Swords size={18} strokeWidth={2.4} aria-hidden="true" />
+                      <span>
+                        {busyOp === "duel-create"
+                          ? "Creando Duelo…"
+                          : !wallet.address
+                            ? "Conectar para Retar"
+                            : `Crear Duelo 1v1 (${duelStakeXlm} XLM)`}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
             ) : (
               <div className="start-series-zone">
-                {arenaMode === "pot" && (
-                  <span className="payout-mini-legend">
-                    1 firma · 3 goles: 1.0x · 4: 1.5x · 5/5: 50% del pozo
-                  </span>
-                )}
                 <button
                   type="button"
                   className="btn-primary-dock"
@@ -951,12 +1429,12 @@ export function App() {
                   <Play size={18} strokeWidth={2.4} aria-hidden="true" />
                   <span>
                     {busyOp === "start"
-                      ? "Preparando sesión rápida…"
+                      ? "Preparando sesión…"
                       : !wallet.address
                         ? "Conectar Wallet para Jugar"
                         : arenaMode === "pot"
-                          ? `Iniciar Tanda Pozo (${entryFeeXlm.toFixed(0)} XLM · 1 firma)`
-                          : "Iniciar Tanda Oficial (0 XLM · 1 firma)"}
+                          ? `Iniciar Pozo (${entryFeeXlm.toFixed(0)} XLM · 1 firma)`
+                          : "Iniciar Oficial (0 XLM · 1 firma)"}
                   </span>
                 </button>
               </div>
@@ -992,7 +1470,7 @@ export function App() {
         <div className="clubhouse-container clubhouse-footer__inner">
           <span>
             <strong>Tanda de Penales CR</strong> · Juego de penales on-chain en
-            Stellar Soroban Testnet.
+            Stellar Soroban Testnet (v3: Auto-Cobro · Modo Keylor · Duelos 1v1).
           </span>
           <nav className="clubhouse-footer__links" aria-label="Enlaces externos">
             <a href={STELLAR_LAB_URL} target="_blank" rel="noreferrer">
@@ -1014,6 +1492,19 @@ export function App() {
           </nav>
         </div>
       </footer>
+
+      <MatchSummaryModal
+        summary={summaryModal}
+        onClose={() => setSummaryModal(null)}
+        onPlayAgain={() => {
+          if (arenaMode === "warmup") {
+            handleResetWarmup();
+          } else {
+            setLastKick(null);
+            setShotSeq(0);
+          }
+        }}
+      />
     </div>
   );
 }

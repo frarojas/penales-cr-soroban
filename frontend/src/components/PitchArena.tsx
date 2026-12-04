@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { RotateCcw } from "lucide-react";
 import type {
   AimZone,
+  DifficultyMode,
   RawKickRecord,
   ShotPowerMode,
 } from "../lib/penalesContract";
@@ -14,7 +16,8 @@ import {
 import { playAimTickSound, unlockStadiumAudio } from "../lib/stadiumAudio";
 
 function outcomeBannerInfo(
-  kick: RawKickRecord
+  kick: RawKickRecord,
+  difficulty: DifficultyMode
 ): { headline: string; detail: string; tone: "goal" | "saved" | "post" } {
   const zoneLabel = GOAL_TARGETS[kick.aim as AimZone]?.label ?? "Centro";
   const keeperLabel =
@@ -26,28 +29,31 @@ function outcomeBannerInfo(
       kick.power === 1 && kick.aim === kick.keeper_dive;
     return {
       headline: isPanenka
-        ? "¡GOLAZO PANENKA!"
+        ? "¡PANENKA CON SANGRE FRÍA!"
         : isHandBreaker
-          ? "¡ROMPIÓ LAS MANOS!"
+          ? "¡LE ROMPIÓ LAS MANOS!"
           : kick.power === 1
-            ? "¡GOLAZO AL ÁNGULO!"
-            : "¡GOOOOL!",
-      detail: `Tiro #${kick.kick_number} a ${zoneLabel.toLowerCase()} · arquero voló a ${keeperLabel.toLowerCase()} (+${kick.points_awarded} pts)`,
+            ? "¡AL PURO ÁNGULO, NI CON ESCALERA!"
+            : difficulty === 1
+              ? "¡GOLAZO CONTRA KEYLOR!"
+              : "¡GOOOOL PURA VIDA!",
+      detail: `Tiro #${kick.kick_number} a ${zoneLabel.toLowerCase()} · arquero voló a ${keeperLabel.toLowerCase()} (+${kick.points_awarded} pts${difficulty === 1 ? " · 1.5×" : ""})`,
       tone: "goal",
     };
   }
 
   if (kick.outcome === 2) {
     return {
-      headline: "¡AL TRAVESAÑO!",
-      detail: `Tiro #${kick.kick_number}: fierrazo estrellado en el travesaño superior`,
+      headline: "¡TEMBLÓ EL NACIONAL EN EL TRAVESAÑO!",
+      detail: `Tiro #${kick.kick_number}: fierrazo estrellado en el horizontal`,
       tone: "post",
     };
   }
 
   return {
-    headline: "¡ATAJADÓN!",
-    detail: `Tiro #${kick.kick_number}: el arquero adivinó ${keeperLabel.toLowerCase()} y desvió el balón`,
+    headline:
+      difficulty === 1 ? "¡KEYLOR SE VISTIÓ DE HÉROE!" : "¡ATAJADÓN FELINO!",
+    detail: `Tiro #${kick.kick_number}: el arquero leyó ${keeperLabel.toLowerCase()} y desvió el balón`,
     tone: "saved",
   };
 }
@@ -68,6 +74,7 @@ interface DragVectorState {
 export interface PitchArenaProps {
   canShootNow: boolean;
   isWarmupMode: boolean;
+  difficulty: DifficultyMode;
   selectedAim: AimZone;
   selectedPower: ShotPowerMode;
   onSelectAim: (aim: AimZone) => void;
@@ -101,6 +108,7 @@ const CAMERA_FLASHES = [
 export function PitchArena({
   canShootNow,
   isWarmupMode,
+  difficulty,
   selectedAim,
   selectedPower,
   onSelectAim,
@@ -128,6 +136,11 @@ export function PitchArena({
   const [keyboardAimVisible, setKeyboardAimVisible] = useState(false);
   const [animFrame, setAnimFrame] = useState<ShotAnimationFrame | null>(null);
   const [animKick, setAnimKick] = useState<RawKickRecord | null>(null);
+  const [replayableKick, setReplayableKick] = useState<RawKickRecord | null>(
+    null
+  );
+  const [isSlowMoReplay, setIsSlowMoReplay] = useState(false);
+  const [replayTrigger, setReplayTrigger] = useState(0);
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(max-width: 640px)").matches
@@ -161,19 +174,50 @@ export function PitchArena({
     };
   }, []);
 
-  // 60fps requestAnimationFrame shot physics & impact timeline
-  // Keyed STRICTLY on `shotSeq` so background RPC refreshes (`refreshAll`) can NEVER replay or interrupt a kick!
+  const playbackReqRef = useRef<{
+    kick: RawKickRecord | null;
+    speed: number;
+    isReplay: boolean;
+  }>({ kick: null, speed: 1, isReplay: false });
+
+  // Normal live kick trigger — keyed strictly on `shotSeq` so RPC refreshes NEVER replay!
   useEffect(() => {
     const kick = lastKickRef.current;
     if (!kick || shotSeq === 0) {
+      playbackReqRef.current = { kick: null, speed: 1, isReplay: false };
       setAnimFrame(null);
       setAnimKick(null);
+      setIsSlowMoReplay(false);
+      if (shotSeq === 0) setReplayableKick(null);
       return;
     }
+    setReplayableKick(kick);
+    playbackReqRef.current = { kick, speed: 1, isReplay: false };
+    setReplayTrigger((n) => n + 1);
+  }, [shotSeq]);
+
+  const handleStartSlowMoReplay = () => {
+    if (!replayableKick || isShooting) return;
+    unlockStadiumAudio();
+    playbackReqRef.current = {
+      kick: replayableKick,
+      speed: 0.4,
+      isReplay: true,
+    };
+    setReplayTrigger((n) => n + 1);
+  };
+
+  // Unified 60fps requestAnimationFrame timeline (runs at 1.0x live or 0.4x slow-mo replay)
+  useEffect(() => {
+    const req = playbackReqRef.current;
+    const kick = req.kick;
+    if (!kick || replayTrigger === 0) return;
 
     setKeyboardAimVisible(false);
     setAnimKick(kick);
+    setIsSlowMoReplay(req.isReplay);
     const totalMs = getTotalAnimationMs(kick);
+    const speed = req.speed;
     let startTs: number | null = null;
     let rafId = 0;
     let impactFired = false;
@@ -183,7 +227,7 @@ export function PitchArena({
 
     const tick = (now: number) => {
       if (startTs === null) startTs = now;
-      const elapsed = Math.max(0, now - startTs);
+      const elapsed = Math.max(0, (now - startTs) * speed);
       const frame = computeShotFrame(
         kick,
         elapsed,
@@ -201,6 +245,7 @@ export function PitchArena({
       } else {
         setAnimFrame(null);
         setAnimKick(null);
+        setIsSlowMoReplay(false);
       }
     };
 
@@ -208,7 +253,7 @@ export function PitchArena({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [shotSeq]);
+  }, [replayTrigger]);
 
   useEffect(() => {
     if (!canShootNow) {
@@ -433,7 +478,8 @@ export function PitchArena({
       : (BALL_ORIGIN.y + aimEndY) / 2 - (activePower === 1 ? 18 : 62);
 
   // Banner & celebration sync strictly to the IMPACT frame (when ball reaches net/gloves/bar)!
-  const banner = impactLanded && animKick ? outcomeBannerInfo(animKick) : null;
+  const banner =
+    impactLanded && animKick ? outcomeBannerInfo(animKick, difficulty) : null;
   const goalCelebration = Boolean(
     impactLanded && animKick && animKick.outcome === 0
   );
@@ -567,8 +613,30 @@ export function PitchArena({
     </g>
   );
 
+  const keeperJerseyFill = difficulty === 1 ? "#facc15" : "#e11d48";
+  const keeperAccentFill = difficulty === 1 ? "#0f172a" : "#facc15";
+
   return (
     <div className="flash-stage-wrap" style={stageShakeStyle}>
+      {isSlowMoReplay && (
+        <div className="replay-live-pill" aria-live="polite">
+          <span className="pulse-dot" aria-hidden="true" />
+          <span>REPETICIÓN 0.4×</span>
+        </div>
+      )}
+
+      {!isAnimatingShot && !isShooting && replayableKick && (
+        <button
+          type="button"
+          className="btn-stage-replay"
+          onClick={handleStartSlowMoReplay}
+          title="Ver repetición en cámara lenta (0.4×) del último penal"
+        >
+          <RotateCcw size={15} strokeWidth={2.4} aria-hidden="true" />
+          <span>Replay 0.4×</span>
+        </button>
+      )}
+
       {banner ? (
         <div
           key={`banner-${shotSeq}`}
@@ -801,7 +869,11 @@ export function PitchArena({
           letterSpacing="1.2"
         >
           <text x="150" y="345" textAnchor="middle" fill="#ffffff">
-            {goalCelebration ? "¡GOOOOL DE LA SELE!" : "TANDA DE PENALES CR"}
+            {goalCelebration
+              ? "¡GOOOOL DE LA SELE!"
+              : difficulty === 1
+                ? "MODO KEYLOR · 1.5× PTS"
+                : "TANDA DE PENALES CR"}
           </text>
           <text x="970" y="345" textAnchor="middle" fill="#facc15">
             {goalCelebration ? "¡PURA VIDA GOLAZO!" : potBoardLabel}
@@ -1027,28 +1099,28 @@ export function PitchArena({
           <ellipse cx="524" cy="356" rx="12" ry="6" fill="#0f172a" />
           <ellipse cx="596" cy="356" rx="12" ry="6" fill="#0f172a" />
 
-          {/* Keeper Jersey #1 */}
+          {/* Keeper Jersey #1 (Crimson in Mejenga, Championship Gold in Modo Keylor) */}
           <rect
             x="524"
             y="240"
             width="72"
             height="72"
             rx="18"
-            fill="#e11d48"
+            fill={keeperJerseyFill}
             stroke="#0f172a"
             strokeWidth="4.5"
           />
           <path
             d="M 542 242 L 560 256 L 578 242"
             fill="none"
-            stroke="#facc15"
+            stroke={keeperAccentFill}
             strokeWidth="4"
           />
           <text
             x="560"
             y="286"
             textAnchor="middle"
-            fill="#facc15"
+            fill={keeperAccentFill}
             fontFamily="Jockey One, sans-serif"
             fontSize="28"
           >
@@ -1067,7 +1139,7 @@ export function PitchArena({
             <path
               d="M 526 256 Q 488 244 462 224"
               fill="none"
-              stroke="#e11d48"
+              stroke={keeperJerseyFill}
               strokeWidth="15"
               strokeLinecap="round"
             />
@@ -1099,7 +1171,7 @@ export function PitchArena({
             <path
               d="M 594 256 Q 632 244 658 224"
               fill="none"
-              stroke="#e11d48"
+              stroke={keeperJerseyFill}
               strokeWidth="15"
               strokeLinecap="round"
             />

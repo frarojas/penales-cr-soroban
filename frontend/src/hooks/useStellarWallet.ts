@@ -1,22 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  KitEventType,
-  Networks,
-  StellarWalletsKit,
-} from "@creit-tech/stellar-wallets-kit";
-import { defaultModules } from "@creit-tech/stellar-wallets-kit/modules/utils";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { contract } from "@stellar/stellar-sdk";
 import { NETWORK_PASSPHRASE } from "../lib/penalesContract";
 
+type WalletKitModule = typeof import("@creit-tech/stellar-wallets-kit");
+
+let kitModulePromise: Promise<WalletKitModule> | null = null;
 let initialized = false;
 
-function ensureKit() {
-  if (initialized || typeof window === "undefined") return;
-  StellarWalletsKit.init({
-    modules: defaultModules(),
-    network: Networks.TESTNET,
-  });
-  initialized = true;
+/**
+ * Dynamically imports and initializes `@creit-tech/stellar-wallets-kit` strictly on demand
+ * so initial page load for Práctica Libre ships zero wallet-kit JavaScript!
+ */
+async function loadWalletKit(): Promise<WalletKitModule> {
+  if (!kitModulePromise) {
+    kitModulePromise = Promise.all([
+      import("@creit-tech/stellar-wallets-kit"),
+      import("@creit-tech/stellar-wallets-kit/modules/utils"),
+    ]).then(([kitMod, utilsMod]) => {
+      if (!initialized && typeof window !== "undefined") {
+        kitMod.StellarWalletsKit.init({
+          modules: utilsMod.defaultModules(),
+          network: kitMod.Networks.TESTNET,
+        });
+        initialized = true;
+      }
+      return kitMod;
+    });
+  }
+  return kitModulePromise;
 }
 
 function extractErrorMessage(err: unknown): string {
@@ -33,9 +44,13 @@ export function useStellarWallet() {
   const [walletName, setWalletName] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const listenersBoundRef = useRef(false);
+  const unsubRef = useRef<Array<() => void>>([]);
 
-  useEffect(() => {
-    ensureKit();
+  const attachListeners = useCallback((kitMod: WalletKitModule) => {
+    if (listenersBoundRef.current) return;
+    listenersBoundRef.current = true;
+    const { StellarWalletsKit, KitEventType } = kitMod;
 
     const unsubState = StellarWalletsKit.on(
       KitEventType.STATE_UPDATED,
@@ -59,17 +74,30 @@ export function useStellarWallet() {
       }
     );
 
+    unsubRef.current = [unsubState, unsubDisconnect];
+  }, []);
+
+  useEffect(() => {
     return () => {
-      unsubState();
-      unsubDisconnect();
+      for (const unsub of unsubRef.current) {
+        try {
+          unsub();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      unsubRef.current = [];
+      listenersBoundRef.current = false;
     };
   }, []);
 
   const connect = useCallback(async () => {
-    ensureKit();
     setError(null);
     setIsConnecting(true);
     try {
+      const kitMod = await loadWalletKit();
+      attachListeners(kitMod);
+      const { StellarWalletsKit } = kitMod;
       const { address: connected } = await StellarWalletsKit.authModal();
       setAddress(connected);
       try {
@@ -85,11 +113,14 @@ export function useStellarWallet() {
     } finally {
       setIsConnecting(false);
     }
-  }, []);
+  }, [attachListeners]);
 
   const disconnect = useCallback(async () => {
     try {
-      await StellarWalletsKit.disconnect();
+      if (kitModulePromise) {
+        const { StellarWalletsKit } = await kitModulePromise;
+        await StellarWalletsKit.disconnect();
+      }
     } catch {
       // Ignore disconnect errors
     }
@@ -103,6 +134,7 @@ export function useStellarWallet() {
         if (!address) {
           throw new Error("Conectá tu wallet en Testnet primero.");
         }
+        const { StellarWalletsKit } = await loadWalletKit();
         const { signedTxXdr, signerAddress } =
           await StellarWalletsKit.signTransaction(xdr, {
             networkPassphrase: NETWORK_PASSPHRASE,
