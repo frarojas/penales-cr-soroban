@@ -1,10 +1,13 @@
 use soroban_sdk::{Address, Env, Vec};
 
 use crate::ttl::{
-     DataKey, CAREER_TTL_EXTEND, CAREER_TTL_THRESHOLD, INSTANCE_TTL_EXTEND, INSTANCE_TTL_THRESHOLD,
-    RECAP_TTL_EXTEND, RECAP_TTL_THRESHOLD, SERIES_TTL_EXTEND, SERIES_TTL_THRESHOLD,
+    DataKey, CAREER_TTL_EXTEND, CAREER_TTL_THRESHOLD, DUEL_TTL_EXTEND, DUEL_TTL_THRESHOLD,
+    INSTANCE_TTL_EXTEND, INSTANCE_TTL_THRESHOLD, RECAP_TTL_EXTEND, RECAP_TTL_THRESHOLD,
+    SERIES_TTL_EXTEND, SERIES_TTL_THRESHOLD,
 };
-use crate::types::{ActiveSeries, GlobalStats, LastRecap, LeaderboardEntry, PlayerCareer};
+use crate::types::{
+    ActiveSeries, DuelMatch, GlobalStats, LastRecap, LeaderboardEntry, PlayerCareer,
+};
 
 pub fn bump_instance(env: &Env) {
     env.storage()
@@ -15,6 +18,7 @@ pub fn bump_instance(env: &Env) {
 pub fn write_config(env: &Env, token: &Address, entry_fee: i128) {
     env.storage().instance().set(&DataKey::Token, token);
     env.storage().instance().set(&DataKey::EntryFee, &entry_fee);
+    env.storage().instance().set(&DataKey::NextDuelId, &1u64);
 }
 
 pub fn read_token(env: &Env) -> Address {
@@ -29,6 +33,18 @@ pub fn read_entry_fee(env: &Env) -> i128 {
         .instance()
         .get(&DataKey::EntryFee)
         .unwrap_or(10_000_000)
+}
+
+pub fn next_duel_id(env: &Env) -> u64 {
+    let current: u64 = env
+        .storage()
+        .instance()
+        .get(&DataKey::NextDuelId)
+        .unwrap_or(1);
+    env.storage()
+        .instance()
+        .set(&DataKey::NextDuelId, &current.saturating_add(1));
+    current
 }
 
 pub fn read_stats(env: &Env) -> GlobalStats {
@@ -82,6 +98,19 @@ pub fn write_last_recap(env: &Env, recap: &LastRecap) {
     env.storage()
         .temporary()
         .extend_ttl(&key, RECAP_TTL_THRESHOLD, RECAP_TTL_EXTEND);
+}
+
+pub fn read_duel(env: &Env, duel_id: u64) -> Option<DuelMatch> {
+    let key = DataKey::Duel(duel_id);
+    env.storage().temporary().get(&key)
+}
+
+pub fn write_duel(env: &Env, duel: &DuelMatch) {
+    let key = DataKey::Duel(duel.duel_id);
+    env.storage().temporary().set(&key, duel);
+    env.storage()
+        .temporary()
+        .extend_ttl(&key, DUEL_TTL_THRESHOLD, DUEL_TTL_EXTEND);
 }
 
 pub fn read_career(env: &Env, player: &Address) -> PlayerCareer {

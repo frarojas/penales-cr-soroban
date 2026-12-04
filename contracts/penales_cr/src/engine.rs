@@ -1,52 +1,117 @@
-use crate::types::{Aim, ShotOutcome, ShotPower};
+use soroban_sdk::Vec;
 
-/// Resolves a single penalty kick given the shooter's choice and PRNG draws.
+use crate::types::{Aim, Difficulty, KickRecord, ShotOutcome, ShotPower};
+
+/// Tactical goalkeeper dive selector that studies the shooter's prior kicks in the current series:
+///
+/// - If the shooter repeated the same zone on the last 2 kicks in a row:
+///   - `Mejenga`: 52% chance the keeper reads that exact corner (otherwise uniform among the other 2).
+///   - `Keylor`: 70% chance the keeper reads that exact corner!
+/// - In `Keylor` mode, even repeating the immediately previous corner once gives Keylor a 46% read chance.
+/// - Otherwise uniform 33.3% dive across Left / Center / Right.
+pub fn pick_tactical_keeper_dive(
+    prior_kicks: &Vec<KickRecord>,
+    difficulty: Difficulty,
+    read_roll_pct: u32,
+    fallback_zone: u32,
+) -> Aim {
+    let len = prior_kicks.len();
+    if len >= 2 {
+        let last = prior_kicks.get(len - 1).unwrap().aim;
+        let prev = prior_kicks.get(len - 2).unwrap().aim;
+        if last == prev {
+            let read_threshold = match difficulty {
+                Difficulty::Mejenga => 52,
+                Difficulty::Keylor => 70,
+            };
+            if read_roll_pct <= read_threshold {
+                return Aim::from_u32(last).unwrap_or(Aim::Center);
+            }
+            // Pick one of the two remaining corners deterministically from fallback_zone
+            let alt = (last + 1 + (fallback_zone % 2)) % 3;
+            return Aim::from_u32(alt).unwrap_or(Aim::Center);
+        }
+    }
+
+    if difficulty == Difficulty::Keylor && len >= 1 {
+        let last = prior_kicks.get(len - 1).unwrap().aim;
+        if read_roll_pct <= 46 {
+            return Aim::from_u32(last).unwrap_or(Aim::Center);
+        }
+        let alt = (last + 1 + (fallback_zone % 2)) % 3;
+        return Aim::from_u32(alt).unwrap_or(Aim::Center);
+    }
+
+    Aim::from_u32(fallback_zone % 3).unwrap_or(Aim::Center)
+}
+
+/// Resolves a single penalty kick given the shooter's choice, difficulty, and PRNG draws.
 ///
 /// Rules:
-/// - `Placed`: Accurate shot that never hits the post.
-///   - If the keeper dives to the exact same zone -> `Saved` (0 pts).
-///   - Otherwise -> `Goal` (100 pts, or 120 pts for a Center "Panenka" chip, + 25 * prior_streak).
-/// - `Power`: High-velocity strike into the upper corner.
-///   - If the keeper dives elsewhere -> 85% `Goal` (160 pts + 25 * prior_streak), 15% `Post` (crossbar).
-///   - If the keeper guesses the corner -> 40% `Goal` (beats the keeper's hands!), 60% `Saved`.
+/// - `Mejenga` (1.0x points):
+///   - `Placed`: Saved if keeper guesses exact zone; else Goal (100 pts, or 120 pts Panenka + 25*streak).
+///   - `Power`: If keeper guesses -> 40% Goal (hand-breaker), 60% Saved. If keeper misses -> 85% Goal (160 pts + 25*streak), 15% Post.
+/// - `Keylor` (1.5x points):
+///   - `Placed`: Saved if keeper guesses exact zone; if keeper misses -> 90% Goal, 10% acrobatic fingertip save!
+///   - `Power`: If keeper guesses -> 25% Goal (hand-breaker), 75% Saved. If keeper misses -> 82% Goal, 18% Post.
 pub fn evaluate_shot(
     aim: Aim,
     power: ShotPower,
     keeper_dive: Aim,
+    difficulty: Difficulty,
     roll_pct: u32,
     prior_streak: u32,
 ) -> (ShotOutcome, u32, u32) {
     let same_zone = (aim as u32) == (keeper_dive as u32);
     let streak_bonus = prior_streak.saturating_mul(25);
 
+    let apply_multiplier = |raw_pts: u32| -> u32 {
+        match difficulty {
+            Difficulty::Mejenga => raw_pts,
+            Difficulty::Keylor => raw_pts.saturating_mul(3) / 2,
+        }
+    };
+
     match power {
         ShotPower::Placed => {
             if same_zone {
+                (ShotOutcome::Saved, 0, 0)
+            } else if difficulty == Difficulty::Keylor && roll_pct > 90 {
+                // Acrobatic fingertip save in Keylor mode!
                 (ShotOutcome::Saved, 0, 0)
             } else {
                 let base: u32 = if aim == Aim::Center { 120 } else { 100 };
                 (
                     ShotOutcome::Goal,
-                    base.saturating_add(streak_bonus),
+                    apply_multiplier(base.saturating_add(streak_bonus)),
                     prior_streak.saturating_add(1),
                 )
             }
         }
         ShotPower::Power => {
+            let hand_break_pct = match difficulty {
+                Difficulty::Mejenga => 40,
+                Difficulty::Keylor => 25,
+            };
+            let on_target_pct = match difficulty {
+                Difficulty::Mejenga => 85,
+                Difficulty::Keylor => 82,
+            };
+
             if same_zone {
-                if roll_pct <= 40 {
+                if roll_pct <= hand_break_pct {
                     (
                         ShotOutcome::Goal,
-                        160u32.saturating_add(streak_bonus),
+                        apply_multiplier(160u32.saturating_add(streak_bonus)),
                         prior_streak.saturating_add(1),
                     )
                 } else {
                     (ShotOutcome::Saved, 0, 0)
                 }
-            } else if roll_pct <= 85 {
+            } else if roll_pct <= on_target_pct {
                 (
                     ShotOutcome::Goal,
-                    160u32.saturating_add(streak_bonus),
+                    apply_multiplier(160u32.saturating_add(streak_bonus)),
                     prior_streak.saturating_add(1),
                 )
             } else {
