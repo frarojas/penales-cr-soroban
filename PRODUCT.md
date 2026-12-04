@@ -24,8 +24,8 @@ Used in desktop and mobile browsers via GitHub Pages (`https://frarojas.github.i
 
 ## Capabilities and Constraints
 
-- **Live Testnet contract with ephemeral Session Keys:** Deployed `PenalesCrContract` (`CATJ4XE7DBNW6WO7R73EV5NP25X2DCMFW3VLDUCPXKXYM7ZLIZQ67HTC`) and Testnet Native XLM SAC (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). `start_series(player, with_pot, session_key)` requires one player wallet signature and delegates popup-free `kick()` + `settle_series()` execution to an ephemeral `session_key` stored inside `Temporary::Series(player)`, which auto-revokes on settlement or TTL expiration (`forfeit_series` always remains sovereign to `player`).
-- **Dual game economy:** `Modo Libre` (`0 XLM` entry for points, trophies, and Top 5 leaderboard) and `Modo Pozo` (`1 XLM` entry paying `1.0x` at 3 goals, `1.5x` at 4 goals, and `50%` of the pot or `2.5x` at 5/5 goals).
+- **Live Testnet v3 contract with Session Keys, Auto-Settle, Difficulty & 1v1 PvP Duels:** Deployed `PenalesCrContract` (`CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2`) and Testnet Native XLM SAC (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). `start_series(player, with_pot, difficulty, session_key)` and `create_duel` / `accept_duel` require one player wallet signature and delegate popup-free `kick()` execution with explicit `session_expires_ledger` enforcement and automatic settlement on kick #5.
+- **Multi-mode economy & tactical keeper:** `Práctica Libre` (zero wallet JS until connect), `Modo Libre` (`0 XLM`), `Modo Pozo` (`1 XLM` entry paying `1.0x`/`1.5x`/`50%` pot), and `Duelo 1v1` (shareable `?duel=<id>` PvP matches with escrowed XLM), across `Mejenga` and `Modo Keylor (1.5x pts)` tactical keeper difficulties.
 - **Deterministic 3-stage match lifecycle:** Open a 5-kick series (`start_series`), take each of the 5 penalties (`kick` with `aim` `0|1|2` and `power` `0|1`), and settle the completed series (`settle_series`), plus optional `forfeit_series` and `seed_pot` (`+5 XLM`).
 - **Secondary live TTL inspector:** Real `liveUntilLedgerSeq` countdowns for `Temporary::Series` (~48h), `Temporary::Recap` (~24h), `Persistent::Career` (~120d), and `Instance` (~30d) must remain available and verifiable for Bootcamp evaluation, positioned below the fold or in an expandable inspector so the pitch stays center stage.
 - **Deployment & language:** Spanish with natural Costa Rican football phrasing (*pateá, elegí, atajada, travesaño, fierrazo*); static SPA built from `frontend/` and published to GitHub Pages from branch `main`.
@@ -37,7 +37,7 @@ Used in desktop and mobile browsers via GitHub Pages (`https://frarojas.github.i
 
 ## Evidence on Hand
 
-- Live Stellar Testnet contract `CATJ4XE7DBNW6WO7R73EV5NP25X2DCMFW3VLDUCPXKXYM7ZLIZQ67HTC` (deploy tx `2574e5e279c60201a492066698752e90964f1587d0f0d4cb65fd44d72c4d3c0e`), seeded 15.00 XLM prize pot (`seed_pot` tx `5c70827bc082f35e8b159a9f2e66d970fbf9d5c7c0dc4d2ebfdc634b15909aa3`), and 6/6 passing Rust Soroban unit tests including ephemeral session key delegation & revocation.
+- Live Stellar Testnet v3 contract `CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2` (deploy tx `c1a76ea8143853d72230c99e1d2c196fdf0ba9ab9655ac5d95129370bfe17115`), seeded 15.00 XLM prize pot (`seed_pot` tx `1ad63861e01e05fec0ae84aee4319a5d10228dcba4a2b3e3d89ccf7df4f38215`), and 7/7 passing Rust Soroban unit tests including pot+escrow accounting invariants, explicit session-key expiry, auto-settle, Modo Keylor, and 1v1 PvP duels.
 - Live Soroban RPC ledger queries in `frontend/src/lib/ttlInspector.ts` and typed contract transactions in `frontend/src/lib/penalesContract.ts`.
 - All XLM figures are Stellar Testnet assets; no real-money wagering, commercial endorsements, or fabricated player testimonials exist or may be claimed.
 
