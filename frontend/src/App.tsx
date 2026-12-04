@@ -198,6 +198,11 @@ export function App() {
   const [summaryModal, setSummaryModal] = useState<MatchSummaryData | null>(
     null
   );
+  const [recentFinishedSnap, setRecentFinishedSnap] = useState<{
+    kicks: RawKickRecord[];
+    goals: number;
+    score: number;
+  } | null>(null);
 
   const [warmup, setWarmup] = useState<WarmupSeriesState>({
     kicks: [],
@@ -390,6 +395,7 @@ export function App() {
     setNotice(null);
     setLastKick(null);
     setShotSeq(0);
+    setRecentFinishedSnap(null);
   };
 
   const handleFriendbotFund = async () => {
@@ -441,6 +447,7 @@ export function App() {
       setArenaMode(withPot ? "pot" : "free");
       setLastKick(null);
       setShotSeq(0);
+      setRecentFinishedSnap(null);
       await refreshAll(wallet.address);
       setNotice({
         kind: "success",
@@ -493,6 +500,7 @@ export function App() {
       setArenaMode("duel");
       setLastKick(null);
       setShotSeq(0);
+      setRecentFinishedSnap(null);
       await refreshAll(wallet.address, duel.duel_id);
       setNotice({
         kind: "success",
@@ -537,6 +545,7 @@ export function App() {
       setArenaMode("duel");
       setLastKick(null);
       setShotSeq(0);
+      setRecentFinishedSnap(null);
       await refreshAll(wallet.address, duel.duel_id);
       setNotice({
         kind: "success",
@@ -690,6 +699,12 @@ export function App() {
         const allFiveKicks = [...priorKicksSnapshot, result.record];
         const summaryMode: MatchSummaryData["mode"] =
           result.duel_id > 0n ? "duel" : seriesWithPot ? "pot" : "free";
+
+        setRecentFinishedSnap({
+          kicks: allFiveKicks,
+          goals: result.final_goals,
+          score: result.final_score,
+        });
 
         scheduleSummaryModal({
           mode: summaryMode,
@@ -853,13 +868,19 @@ export function App() {
 
   const displayedKicks = isWarmupActive
     ? warmup.kicks
-    : (activeSeries?.kicks ?? []);
+    : activeSeries
+      ? activeSeries.kicks
+      : (recentFinishedSnap?.kicks ?? []);
   const displayedGoals = isWarmupActive
     ? warmup.goals
-    : (activeSeries?.goals ?? 0);
+    : activeSeries
+      ? activeSeries.goals
+      : (recentFinishedSnap?.goals ?? 0);
   const displayedScore = isWarmupActive
     ? warmup.score
-    : (activeSeries?.score ?? 0);
+    : activeSeries
+      ? activeSeries.score
+      : (recentFinishedSnap?.score ?? 0);
   const displayedStreak = isWarmupActive
     ? warmup.streak
     : (activeSeries?.current_streak ?? 0);
@@ -1497,6 +1518,7 @@ export function App() {
         summary={summaryModal}
         onClose={() => setSummaryModal(null)}
         onPlayAgain={() => {
+          setRecentFinishedSnap(null);
           if (arenaMode === "warmup") {
             handleResetWarmup();
           } else {

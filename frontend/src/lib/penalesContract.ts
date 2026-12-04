@@ -2,7 +2,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { contract } from "@stellar/stellar-sdk";
 
 export const CONTRACT_ID =
-  "CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2";
+  "CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU";
 export const NATIVE_XLM_SAC_ID =
   "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 export const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
@@ -489,10 +489,42 @@ export async function kickPenaltyTx(
   const client = await getClient(signerPublicKey, signTransaction);
   const tx = await client.kick({ player, aim, power });
   const sent = await tx.signAndSend();
-  return {
-    result: unwrapContractResult<RawKickResult>(sent.result),
-    txHash: sent.sendTransactionResponse?.hash ?? "",
-  };
+  const result = unwrapContractResult<RawKickResult>(sent.result);
+  let txHash = sent.sendTransactionResponse?.hash ?? "";
+
+  // On kick #5 for XLM Prize-Pot or Staked 1v1 Duels, the contract intentionally
+  // separates the PRNG kick from the XLM payout to guarantee a 100% deterministic
+  // Soroban footprint. Chain `settle_series()` silently with the same ephemeral
+  // `session_key` (zero extra clicks, zero wallet popups!).
+  if (result.record.kick_number >= 5 && !result.auto_settled) {
+    const settleTx = await client.settle_series({ player });
+    const settleSent = await settleTx.signAndSend();
+    const summary = unwrapContractResult<RawSettleSummary>(settleSent.result);
+    const settleHash = settleSent.sendTransactionResponse?.hash ?? "";
+    if (settleHash) txHash = settleHash;
+
+    let duelStatus = result.duel_status;
+    if (result.duel_id > 0n) {
+      const updatedDuel = await fetchDuel(result.duel_id).catch(() => null);
+      if (updatedDuel) duelStatus = updatedDuel.status;
+    }
+
+    return {
+      result: {
+        ...result,
+        auto_settled: true,
+        final_goals: summary.goals,
+        final_score: summary.score,
+        final_won: summary.won,
+        final_perfect: summary.perfect,
+        final_payout: summary.payout,
+        duel_status: duelStatus,
+      },
+      txHash,
+    };
+  }
+
+  return { result, txHash };
 }
 
 export async function settleSeriesTx(

@@ -781,7 +781,16 @@ impl PenalesCrContract {
         }
         write_stats(&env, &stats);
 
-        let auto_settled = series.kicks_taken >= KICKS_PER_SERIES;
+        // Determine whether settlement can execute a PRNG-conditional XLM transfer.
+        // For Free solo matches and 0-XLM friendly duels, settlement has a 100% deterministic
+        // footprint so kick #5 auto-settles inline in 1 tx.
+        // For XLM Prize-Pot and staked 1v1 Duels, kick #5 finalizes the 5th kick on-chain
+        // (eliminating PRNG-vs-footprint mismatches on simulateTransaction) and the frontend
+        // silently chains `settle_series()` with the same ephemeral `session_key` (0 clicks, 0 popups).
+        let is_fifth_kick = series.kicks_taken >= KICKS_PER_SERIES;
+        let has_conditional_xlm =
+            series.with_pot || (series.duel_id > 0 && series.entry_paid > 0);
+        let auto_settled = is_fifth_kick && !has_conditional_xlm;
 
         KickTaken {
             player: player.clone(),

@@ -272,14 +272,14 @@ fn test_pvp_duel_full_lifecycle_cancel_and_forfeit() {
         Err(Ok(Error::DuelNotOpen))
     );
 
-    // Alice kicks 5 times -> kick #5 auto-settles and opens the duel for challengers
+    // Alice kicks 5 times -> staked duel defers settle to deterministic `settle_series()` (zero PRNG footprint risk!)
     for i in 0..4 {
         client.kick(&alice, &(i % 3), &0);
     }
     let alice_final = client.kick(&alice, &2, &1);
-    assert!(alice_final.auto_settled);
+    assert!(!alice_final.auto_settled);
     assert_eq!(alice_final.duel_id, 1);
-    assert_eq!(alice_final.duel_status, DuelStatus::WaitingChallenger as u32);
+    client.settle_series(&alice);
     let ready_duel = client.get_duel(&1).expect("duel must exist");
     assert_eq!(ready_duel.status, DuelStatus::WaitingChallenger as u32);
     assert_eq!(ready_duel.creator_kicks.len(), 5);
@@ -297,13 +297,13 @@ fn test_pvp_duel_full_lifecycle_cancel_and_forfeit() {
     assert_eq!(client.get_global_state().duel_escrow, 20_000_000);
     assert_accounting_invariant(&client, &token_client, &contract_id);
 
-    // Bob kicks 5 times -> kick #5 resolves the duel & distributes 2 XLM!
+    // Bob kicks 5 times -> deterministic `settle_series()` resolves the duel & distributes 2 XLM!
     for i in 0..4 {
         client.kick(&bob, &((i + 1) % 3), &1);
     }
     let bob_final = client.kick(&bob, &0, &0);
-    assert!(bob_final.auto_settled);
-    assert_eq!(bob_final.duel_status, DuelStatus::Completed as u32);
+    assert!(!bob_final.auto_settled);
+    client.settle_series(&bob);
     let resolved = client.get_duel(&1).expect("resolved duel must exist");
     assert_eq!(resolved.status, DuelStatus::Completed as u32);
     assert_eq!(client.get_global_state().duel_escrow, 0);
@@ -320,6 +320,7 @@ fn test_pvp_duel_full_lifecycle_cancel_and_forfeit() {
     for _ in 0..KICKS_PER_SERIES {
         client.kick(&alice, &1, &0);
     }
+    client.settle_series(&alice);
     // Bob cannot cancel Alice's duel
     assert_eq!(
         client.try_cancel_duel(&bob, &2),
@@ -335,6 +336,7 @@ fn test_pvp_duel_full_lifecycle_cancel_and_forfeit() {
     for _ in 0..KICKS_PER_SERIES {
         client.kick(&alice, &0, &0);
     }
+    client.settle_series(&alice);
     client.accept_duel(&bob, &duel3.duel_id, &bob_sess);
     client.forfeit_series(&bob);
     let finished3 = client.get_duel(&duel3.duel_id).unwrap();
@@ -437,6 +439,7 @@ fn test_pot_and_escrow_accounting_invariant_under_stress() {
         for k in 0..KICKS_PER_SERIES {
             client.kick(player, &((round + k) % 3), &(k % 2));
         }
+        client.settle_series(player);
         assert_accounting_invariant(&client, &token_client, &contract_id);
     }
 
@@ -454,11 +457,13 @@ fn test_pot_and_escrow_accounting_invariant_under_stress() {
     for k in 0..KICKS_PER_SERIES {
         client.kick(&p1, &(k % 3), &1);
     }
+    client.settle_series(&p1);
     client.accept_duel(&p2, &d2.duel_id, &s2);
     assert_accounting_invariant(&client, &token_client, &contract_id);
     for k in 0..KICKS_PER_SERIES {
         client.kick(&p2, &((k + 2) % 3), &0);
     }
+    client.settle_series(&p2);
     assert_eq!(client.get_global_state().duel_escrow, 0);
     assert_accounting_invariant(&client, &token_client, &contract_id);
 }

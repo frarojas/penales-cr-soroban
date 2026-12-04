@@ -3,9 +3,9 @@
 **En una frase:** *Arrastrás y apuntás desde el balón en una cancha 2.5D estilo Flash a 60 fps para patear 5 penales contra un portero táctico en Soroban —con 1 sola firma por tanda, auto-cobro en el 5.º penal, Modo Keylor (1.5×), Duelos 1v1 con enlace compartible y repetición en cámara lenta 0.4×.*
 
 - **Jugar en vivo (Frontend publicado):** https://frarojas.github.io/penales-cr-soroban/
-- **Contract ID v3 (Stellar Testnet):** `CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2`
-- **Explorar e invocar en Stellar Lab:** https://lab.stellar.org/r/testnet/contract/CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2
-- **Historial en Stellar Expert:** https://stellar.expert/explorer/testnet/contract/CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2
+- **Contract ID v3 (Stellar Testnet):** `CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU`
+- **Explorar e invocar en Stellar Lab:** https://lab.stellar.org/r/testnet/contract/CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU
+- **Historial en Stellar Expert:** https://stellar.expert/explorer/testnet/contract/CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU
 - **Token del pozo y escrow 1v1 (Native XLM SAC Testnet):** `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`
 
 ---
@@ -51,10 +51,10 @@ Toda la lógica del partido, la lectura táctica del arquero, el multiplicador *
 
 ## 3. Verificación en Stellar Testnet (v3)
 
-- **Contract ID:** `CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2`
-- **Subida de Wasm optimizado (39.0 KB):** [`c4792b9ab9af7eb8760c608c93aa23edcb13525b9b125af2ec1aae50bb1fadc9`](https://stellar.expert/explorer/testnet/tx/c4792b9ab9af7eb8760c608c93aa23edcb13525b9b125af2ec1aae50bb1fadc9)
-- **Despliegue + `__constructor` atómico:** [`c1a76ea8143853d72230c99e1d2c196fdf0ba9ab9655ac5d95129370bfe17115`](https://stellar.expert/explorer/testnet/tx/c1a76ea8143853d72230c99e1d2c196fdf0ba9ab9655ac5d95129370bfe17115)
-- **Fondeo inicial del Pozo (`seed_pot` = 15.00 XLM):** [`1ad63861e01e05fec0ae84aee4319a5d10228dcba4a2b3e3d89ccf7df4f38215`](https://stellar.expert/explorer/testnet/tx/1ad63861e01e05fec0ae84aee4319a5d10228dcba4a2b3e3d89ccf7df4f38215)
+- **Contract ID:** `CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU`
+- **Subida de Wasm optimizado (39.1 KB):** [`ff3329e6df3646fbeb66b5358621523407cf3fb99a7fb1329ffce94c9a9f156e`](https://stellar.expert/explorer/testnet/tx/ff3329e6df3646fbeb66b5358621523407cf3fb99a7fb1329ffce94c9a9f156e)
+- **Despliegue + `__constructor` atómico:** [`7c55f0df0fb3d0522a88830112ffafe9bc720278c207976ca3a4d10c06e3f4a7`](https://stellar.expert/explorer/testnet/tx/7c55f0df0fb3d0522a88830112ffafe9bc720278c207976ca3a4d10c06e3f4a7)
+- **Fondeo inicial del Pozo (`seed_pot` = 15.00 XLM):** [`ab4c72419ba18bdad03c8f228a6399811969316dfdc011696331cc39bff82a7a`](https://stellar.expert/explorer/testnet/tx/ab4c72419ba18bdad03c8f228a6399811969316dfdc011696331cc39bff82a7a)
 
 ### Comandos rápidos de prueba local
 
@@ -67,12 +67,12 @@ stellar contract build --optimize
 
 # 3. Consultar estado global y ranking en Testnet desde CLI
 stellar contract invoke \
-  --id CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2 \
+  --id CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU \
   --network testnet \
   -- get_global_state
 
 stellar contract invoke \
-  --id CATVQBE4SJXQJYING6FEPELFXJOF4E3LD6PPKA5ETAY5S4AQRR7YEVB2 \
+  --id CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU \
   --network testnet \
   -- get_leaderboard
 
