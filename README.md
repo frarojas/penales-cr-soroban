@@ -59,7 +59,7 @@ Toda la lógica del partido, la lectura táctica del arquero, el multiplicador *
 ### Comandos rápidos de prueba local
 
 ```bash
-# 1. Ejecutar las 7 pruebas unitarias (física, Modo Keylor, auto-settle, PvP 1v1, TTL e invariante contable)
+# 1. Ejecutar las 24 pruebas unitarias del contrato Soroban (física, Modo Keylor, auto-settle, PvP 1v1, eventos, TTL e invariantes)
 cargo test
 
 # 2. Compilar Wasm optimizado con Stellar CLI
@@ -76,8 +76,9 @@ stellar contract invoke \
   --network testnet \
   -- get_leaderboard
 
-# 4. Levantar el frontend en local
+# 4. Ejecutar las 14 pruebas unitarias del frontend (motor físico 60fps, límites del portero y firma Ed25519) y levantar dev
 cd frontend
 pnpm install
+pnpm test
 pnpm dev
 ```

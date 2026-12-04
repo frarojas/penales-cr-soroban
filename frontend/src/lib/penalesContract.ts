@@ -17,7 +17,7 @@ export const STELLAR_LAB_URL = `https://lab.stellar.org/r/testnet/contract/${CON
  * before a player connects their own Stellar wallet.
  */
 export const READ_ONLY_SOURCE =
-  "GBQ7FOK6S3W75KTV6A42R6T57Z7T25W3W3C3T3B54O3X4C6B4R3J3A3S";
+  "GCJLYYUL76PUNEYTUMAQHDUHZQEVGUDODZVDE2H6ZFN3KWH4OCUQ5UKS";
 
 export type AimZone = 0 | 1 | 2; // 0 = Izquierda, 1 = Centro (Panenka), 2 = Derecha
 export type ShotPowerMode = 0 | 1; // 0 = Colocado, 1 = Fierrazo

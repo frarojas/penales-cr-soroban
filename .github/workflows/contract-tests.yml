@@ -1,0 +1,24 @@
+name: Soroban Contract Tests
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "contracts/**"
+      - "Cargo.toml"
+      - ".github/workflows/contract-tests.yml"
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "Cargo.toml"
+  workflow_dispatch:
+
+jobs:
+  rust-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Soroban contract test suite (24 tests)
+        run: cargo test
