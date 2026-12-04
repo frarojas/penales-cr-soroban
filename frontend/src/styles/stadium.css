@@ -673,6 +673,18 @@ button:disabled {
   animation: sweat-drip 0.9s ease-in infinite;
 }
 
+.keylor-aura {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: keylor-aura-breathe 2.2s ease-in-out infinite alternate;
+}
+
+.keylor-glint {
+  transform-box: fill-box;
+  transform-origin: center center;
+  animation: keylor-glint-flash 0.7s ease-in-out infinite alternate;
+}
+
 .soccer-ball-actor {
   will-change: transform;
 }
@@ -827,6 +839,28 @@ button:disabled {
   100% {
     transform: translateY(16px) scale(0.6);
     opacity: 0;
+  }
+}
+
+@keyframes keylor-aura-breathe {
+  from {
+    opacity: 0.55;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 0.95;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes keylor-glint-flash {
+  from {
+    opacity: 0.65;
+    transform: scale(0.85) rotate(-10deg);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.22) rotate(12deg);
   }
 }
 

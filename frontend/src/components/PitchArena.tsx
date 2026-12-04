@@ -734,6 +734,23 @@ export function PitchArena({
             <stop offset="0%" stopColor="rgba(250, 204, 21, 0.55)" />
             <stop offset="100%" stopColor="rgba(250, 204, 21, 0)" />
           </radialGradient>
+
+          <linearGradient id="keylor-jersey-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#fef08a" />
+            <stop offset="48%" stopColor="#facc15" />
+            <stop offset="100%" stopColor="#ca8a04" />
+          </linearGradient>
+
+          <linearGradient id="keylor-skin-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#f0bd92" />
+            <stop offset="100%" stopColor="#d99a6c" />
+          </linearGradient>
+
+          <radialGradient id="keylor-aura-grad" cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="rgba(250, 204, 21, 0.42)" />
+            <stop offset="65%" stopColor="rgba(250, 204, 21, 0.12)" />
+            <stop offset="100%" stopColor="rgba(250, 204, 21, 0)" />
+          </radialGradient>
         </defs>
 
         {/* 1. Full-Bleed Stadium Sky & Dynamic Shimmering Floodlights */}
@@ -1083,245 +1100,718 @@ export function PitchArena({
           }
         >
           <g className={keeperIdleClass ? `keeper-rig ${keeperIdleClass}` : undefined}>
-          {/* Legs & Cleats */}
-          <path
-            d="M 542 308 L 528 354 M 578 308 L 592 354"
-            stroke="#f8fafc"
-            strokeWidth="13"
-            strokeLinecap="round"
-          />
-          <path
-            d="M 542 308 L 535 332 M 578 308 L 585 332"
-            stroke="#0f172a"
-            strokeWidth="16"
-            strokeLinecap="round"
-          />
-          <ellipse cx="524" cy="356" rx="12" ry="6" fill="#0f172a" />
-          <ellipse cx="596" cy="356" rx="12" ry="6" fill="#0f172a" />
+          {difficulty === 1 ? (
+            <>
+              {/* === MODO KEYLOR ("EL HALCÓN" #1) PRO KEEPER DESIGN === */}
+              <ellipse
+                cx="560"
+                cy="264"
+                rx="78"
+                ry="88"
+                fill="url(#keylor-aura-grad)"
+                className="keylor-aura"
+              />
 
-          {/* Keeper Jersey #1 (Crimson in Mejenga, Championship Gold in Modo Keylor) */}
-          <rect
-            x="524"
-            y="240"
-            width="72"
-            height="72"
-            rx="18"
-            fill={keeperJerseyFill}
-            stroke="#0f172a"
-            strokeWidth="4.5"
-          />
-          <path
-            d="M 542 242 L 560 256 L 578 242"
-            fill="none"
-            stroke={keeperAccentFill}
-            strokeWidth="4"
-          />
-          <text
-            x="560"
-            y="286"
-            textAnchor="middle"
-            fill={keeperAccentFill}
-            fontFamily="Jockey One, sans-serif"
-            fontSize="28"
-          >
-            1
-          </text>
+              {/* Athletic Legs, Tricolor Socks & Gold Pro Cleats */}
+              <path
+                d="M 542 308 L 527 354 M 578 308 L 593 354"
+                stroke="#f8fafc"
+                strokeWidth="13"
+                strokeLinecap="round"
+              />
+              {/* Costa Rica sock bands */}
+              <path
+                d="M 532 337 L 537 339 M 588 337 L 583 339"
+                stroke="#e11d48"
+                strokeWidth="5"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 530 343 L 536 345 M 590 343 L 584 345"
+                stroke="#1d4ed8"
+                strokeWidth="4"
+                strokeLinecap="round"
+              />
+              {/* Pro Navy Goalkeeper Shorts with Gold Trim */}
+              <path
+                d="M 530 306 L 590 306 L 596 334 L 574 335 L 560 321 L 546 335 L 524 334 Z"
+                fill="#0f172a"
+                stroke="#0f172a"
+                strokeWidth="3.5"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M 530 310 L 526 331 M 590 310 L 594 331"
+                stroke="#facc15"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              {/* Gold/Crimson Pro Cleats */}
+              <ellipse
+                cx="523"
+                cy="356"
+                rx="13.5"
+                ry="6.5"
+                fill="#facc15"
+                stroke="#0f172a"
+                strokeWidth="3.2"
+              />
+              <path d="M 516 355 L 530 355" stroke="#e11d48" strokeWidth="2.6" />
+              <ellipse
+                cx="597"
+                cy="356"
+                rx="13.5"
+                ry="6.5"
+                fill="#facc15"
+                stroke="#0f172a"
+                strokeWidth="3.2"
+              />
+              <path d="M 590 355 L 604 355" stroke="#e11d48" strokeWidth="2.6" />
 
-          {/* Articulated Left Arm & Glove */}
-          <g
-            className="keeper-arm keeper-arm--left"
-            transform={
-              animFrame
-                ? `translate(526, 256) rotate(${animFrame.keeper.leftArmDeg.toFixed(1)}) scale(${animFrame.keeper.leftArmScale.toFixed(2)}, 1) translate(-526, -256)`
-                : undefined
-            }
-          >
-            <path
-              d="M 526 256 Q 488 244 462 224"
-              fill="none"
-              stroke={keeperJerseyFill}
-              strokeWidth="15"
-              strokeLinecap="round"
-            />
-            <g transform="translate(454, 218)">
-              <circle
-                r="18"
-                fill="#ffffff"
+              {/* Broad-Shouldered Sculpted Keylor Jersey #1 */}
+              <path
+                d="M 519 246 Q 524 236 544 236 L 576 236 Q 596 236 601 246 L 592 311 Q 560 316 528 311 Z"
+                fill="url(#keylor-jersey-grad)"
                 stroke="#0f172a"
                 strokeWidth="4.5"
+                strokeLinejoin="round"
               />
+              {/* Falcon-Wing Shoulder Chevrons (Navy & La Sele Crimson) */}
               <path
-                d="M -7 -5 L -7 6 M 0 -7 L 0 6 M 7 -5 L 7 6"
-                stroke="#cbd5e1"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </g>
-          </g>
-
-          {/* Articulated Right Arm & Glove */}
-          <g
-            className="keeper-arm keeper-arm--right"
-            transform={
-              animFrame
-                ? `translate(594, 256) rotate(${animFrame.keeper.rightArmDeg.toFixed(1)}) scale(${animFrame.keeper.rightArmScale.toFixed(2)}, 1) translate(-594, -256)`
-                : undefined
-            }
-          >
-            <path
-              d="M 594 256 Q 632 244 658 224"
-              fill="none"
-              stroke={keeperJerseyFill}
-              strokeWidth="15"
-              strokeLinecap="round"
-            />
-            <g transform="translate(666, 218)">
-              <circle
-                r="18"
-                fill="#ffffff"
-                stroke="#0f172a"
-                strokeWidth="4.5"
-              />
-              <path
-                d="M -7 -5 L -7 6 M 0 -7 L 0 6 M 7 -5 L 7 6"
-                stroke="#cbd5e1"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            </g>
-          </g>
-
-          {/* Head, Headband & Expressive Eyes / Mouth */}
-          <circle
-            cx="560"
-            cy="210"
-            r="25"
-            fill="#fed7aa"
-            stroke="#0f172a"
-            strokeWidth="4.5"
-          />
-          <path
-            d="M 536 202 Q 560 176 584 202 Z"
-            fill="#1e293b"
-            stroke="#0f172a"
-            strokeWidth="3.5"
-          />
-          <rect
-            x="536"
-            y="197"
-            width="48"
-            height="7"
-            rx="3"
-            fill="#1d4ed8"
-            stroke="#0f172a"
-            strokeWidth="2"
-          />
-
-          {/* Eyes (react to mood: shocked X/wide on goal, triumphant arcs on save, tracking pupils otherwise) */}
-          {keeperMood === "saved" ? (
-            <>
-              <path
-                d="M 545 212 Q 551 206 557 212"
-                fill="none"
-                stroke="#0f172a"
-                strokeWidth="3.4"
-                strokeLinecap="round"
-              />
-              <path
-                d="M 563 212 Q 569 206 575 212"
-                fill="none"
-                stroke="#0f172a"
-                strokeWidth="3.4"
-                strokeLinecap="round"
-              />
-            </>
-          ) : keeperMood === "conceded" ? (
-            <>
-              <circle
-                cx="551"
-                cy="212"
-                r="5.2"
-                fill="#ffffff"
-                stroke="#0f172a"
-                strokeWidth="2.2"
-              />
-              <circle cx="551" cy="212" r="2.1" fill="#0f172a" />
-              <circle
-                cx="569"
-                cy="212"
-                r="5.2"
-                fill="#ffffff"
-                stroke="#0f172a"
-                strokeWidth="2.2"
-              />
-              <circle cx="569" cy="212" r="2.1" fill="#0f172a" />
-            </>
-          ) : (
-            <>
-              <circle
-                cx={551 + pupilShiftX}
-                cy={212 + pupilShiftY}
-                r="3.8"
+                d="M 522 252 L 546 264 L 542 271 L 523 262 Z M 598 252 L 574 264 L 578 271 L 597 262 Z"
                 fill="#0f172a"
               />
-              <circle
-                cx={569 + pupilShiftX}
-                cy={212 + pupilShiftY}
-                r="3.8"
-                fill="#0f172a"
+              <path
+                d="M 524 264 L 542 273 L 540 278 L 525 271 Z M 596 264 L 578 273 L 580 278 L 595 271 Z"
+                fill="#e11d48"
               />
-              {/* Focused brows when charging Fierrazo */}
-              {showAimOverlay && activePower === 1 && (
+              {/* Costa Rica Tricolor V-Collar */}
+              <path
+                d="M 541 238 L 560 255 L 579 238"
+                fill="none"
+                stroke="#1d4ed8"
+                strokeWidth="6"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M 544 238 L 560 252 L 576 238"
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M 548 238 L 560 248 L 572 238"
+                fill="none"
+                stroke="#e11d48"
+                strokeWidth="2.2"
+                strokeLinejoin="round"
+              />
+              {/* CR Crest Shield on Left Chest */}
+              <path
+                d="M 575 247 L 585 247 L 585 256 Q 580 261 575 256 Z"
+                fill="#1d4ed8"
+                stroke="#0f172a"
+                strokeWidth="2"
+              />
+              <path
+                d="M 576 251 L 584 251"
+                stroke="#e11d48"
+                strokeWidth="3"
+              />
+              {/* Iconic #1 with Crisp Highlight */}
+              <text
+                x="560"
+                y="296"
+                textAnchor="middle"
+                fill="#0f172a"
+                fontFamily="Jockey One, sans-serif"
+                fontSize="32"
+              >
+                1
+              </text>
+              <text
+                x="560"
+                y="307"
+                textAnchor="middle"
+                fill="#0f172a"
+                fontFamily="Barlow Condensed, sans-serif"
+                fontWeight="700"
+                fontSize="10.5"
+                letterSpacing="1.2"
+              >
+                NAVAS
+              </text>
+
+              {/* Articulated Left Arm, Captain Armband & Pro Sculpted Glove */}
+              <g
+                className="keeper-arm keeper-arm--left"
+                transform={
+                  animFrame
+                    ? `translate(524, 254) rotate(${animFrame.keeper.leftArmDeg.toFixed(1)}) scale(${animFrame.keeper.leftArmScale.toFixed(2)}, 1) translate(-524, -254)`
+                    : undefined
+                }
+              >
                 <path
-                  d="M 544 205 L 556 208 M 576 205 L 564 208"
+                  d="M 524 254 Q 486 244 460 222"
+                  fill="none"
+                  stroke="#0f172a"
+                  strokeWidth="20"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 524 254 Q 486 244 460 222"
+                  fill="none"
+                  stroke="#facc15"
+                  strokeWidth="13.5"
+                  strokeLinecap="round"
+                />
+                {/* Captain's Armband ("C") */}
+                <g transform="translate(499, 245) rotate(18)">
+                  <rect
+                    x="-7"
+                    y="-9"
+                    width="14"
+                    height="18"
+                    rx="3"
+                    fill="#e11d48"
+                    stroke="#0f172a"
+                    strokeWidth="2.2"
+                  />
+                  <text
+                    x="0"
+                    y="4"
+                    textAnchor="middle"
+                    fill="#facc15"
+                    fontFamily="Barlow Condensed, sans-serif"
+                    fontWeight="700"
+                    fontSize="12"
+                  >
+                    C
+                  </text>
+                </g>
+                {/* Sculpted Pro Goalkeeper Glove (Left) */}
+                <g transform="translate(451, 214) rotate(-14)">
+                  {/* Wrist strap */}
+                  <rect
+                    x="-9"
+                    y="11"
+                    width="18"
+                    height="9"
+                    rx="3"
+                    fill="#facc15"
+                    stroke="#0f172a"
+                    strokeWidth="2.8"
+                  />
+                  {/* Palm + 4 fingers + thumb */}
+                  <path
+                    d="M -14 12 L -16 -5 C -16 -12 -10 -12 -9 -5 L -8 -11 C -8 -18 -2 -18 -1 -10 L 0 -13 C 1 -20 7 -20 7 -11 L 9 -8 C 11 -15 16 -13 15 -4 L 14 2 L 21 -2 C 25 -4 27 2 22 6 L 13 13 Z"
+                    fill="#0f172a"
+                    stroke="#0f172a"
+                    strokeWidth="3.5"
+                    strokeLinejoin="round"
+                  />
+                  {/* Latex grip palm highlight & gold cuff */}
+                  <path
+                    d="M -11 8 L -11 -4 M -4 7 L -4 -9 M 3 7 L 3 -10 M 10 8 L 10 -4"
+                    stroke="#f8fafc"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                  />
+                  <ellipse cx="0" cy="4" rx="9" ry="6" fill="#ffffff" />
+                  <path
+                    d="M -6 4 L 6 4"
+                    stroke="#e11d48"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </g>
+
+              {/* Articulated Right Arm & Pro Sculpted Glove */}
+              <g
+                className="keeper-arm keeper-arm--right"
+                transform={
+                  animFrame
+                    ? `translate(596, 254) rotate(${animFrame.keeper.rightArmDeg.toFixed(1)}) scale(${animFrame.keeper.rightArmScale.toFixed(2)}, 1) translate(-596, -254)`
+                    : undefined
+                }
+              >
+                <path
+                  d="M 596 254 Q 634 244 660 222"
+                  fill="none"
+                  stroke="#0f172a"
+                  strokeWidth="20"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M 596 254 Q 634 244 660 222"
+                  fill="none"
+                  stroke="#facc15"
+                  strokeWidth="13.5"
+                  strokeLinecap="round"
+                />
+                {/* Sculpted Pro Goalkeeper Glove (Right) */}
+                <g transform="translate(669, 214) rotate(14) scale(-1, 1)">
+                  <rect
+                    x="-9"
+                    y="11"
+                    width="18"
+                    height="9"
+                    rx="3"
+                    fill="#facc15"
+                    stroke="#0f172a"
+                    strokeWidth="2.8"
+                  />
+                  <path
+                    d="M -14 12 L -16 -5 C -16 -12 -10 -12 -9 -5 L -8 -11 C -8 -18 -2 -18 -1 -10 L 0 -13 C 1 -20 7 -20 7 -11 L 9 -8 C 11 -15 16 -13 15 -4 L 14 2 L 21 -2 C 25 -4 27 2 22 6 L 13 13 Z"
+                    fill="#0f172a"
+                    stroke="#0f172a"
+                    strokeWidth="3.5"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M -11 8 L -11 -4 M -4 7 L -4 -9 M 3 7 L 3 -10 M 10 8 L 10 -4"
+                    stroke="#f8fafc"
+                    strokeWidth="3.2"
+                    strokeLinecap="round"
+                  />
+                  <ellipse cx="0" cy="4" rx="9" ry="6" fill="#ffffff" />
+                  <path
+                    d="M -6 4 L 6 4"
+                    stroke="#e11d48"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </g>
+
+              {/* Sculpted Keylor Head, Neck, Ears, Fade Hair & Short Beard */}
+              <rect
+                x="552"
+                y="224"
+                width="16"
+                height="16"
+                rx="6"
+                fill="#d99a6c"
+                stroke="#0f172a"
+                strokeWidth="3.5"
+              />
+              <circle
+                cx="535"
+                cy="209"
+                r="5.5"
+                fill="#e2a577"
+                stroke="#0f172a"
+                strokeWidth="3"
+              />
+              <circle
+                cx="585"
+                cy="209"
+                r="5.5"
+                fill="#e2a577"
+                stroke="#0f172a"
+                strokeWidth="3"
+              />
+              {/* Athletic Jaw & Face */}
+              <path
+                d="M 536 204 C 536 184 584 184 584 204 C 584 221 574 233 560 234 C 546 233 536 221 536 204 Z"
+                fill="url(#keylor-skin-grad)"
+                stroke="#0f172a"
+                strokeWidth="4.2"
+              />
+              {/* Signature Keylor Short Beard & Chin Contour */}
+              <path
+                d="M 539 213 C 541 226 550 233 560 234 C 570 233 579 226 581 213 C 577 221 571 226 560 227 C 549 226 543 221 539 213 Z"
+                fill="#29221e"
+                opacity="0.92"
+              />
+              {/* Signature Styled Fade Hair with Swept Textured Top */}
+              <path
+                d="M 535 203 C 534 187 544 176 560 175 C 574 174 586 184 585 203 C 581 194 574 191 562 192 C 550 192 541 195 535 203 Z"
+                fill="#1e1b18"
+                stroke="#0f172a"
+                strokeWidth="3.2"
+                strokeLinejoin="round"
+              />
+              {/* Textured Swept Hair Spike Highlights */}
+              <path
+                d="M 547 183 Q 560 175 574 182 M 552 187 Q 563 182 572 187"
+                fill="none"
+                stroke="#4b443e"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+              />
+
+              {/* Hawk-Focused Expressive Eyes */}
+              {keeperMood === "saved" ? (
+                <>
+                  <path
+                    d="M 544 209 Q 550 202 556 209"
+                    fill="none"
+                    stroke="#0f172a"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M 564 209 Q 570 202 576 209"
+                    fill="none"
+                    stroke="#0f172a"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                  {/* Golden Champion Sparkle near head on save */}
+                  <path
+                    d="M 594 184 L 597 190 L 603 193 L 597 196 L 594 202 L 591 196 L 585 193 L 591 190 Z"
+                    fill="#facc15"
+                    stroke="#0f172a"
+                    strokeWidth="1.6"
+                  />
+                </>
+              ) : keeperMood === "conceded" ? (
+                <>
+                  <circle
+                    cx="550"
+                    cy="208"
+                    r="5.2"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="2.2"
+                  />
+                  <circle cx="550" cy="208" r="2.2" fill="#0f172a" />
+                  <circle
+                    cx="570"
+                    cy="208"
+                    r="5.2"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="2.2"
+                  />
+                  <circle cx="570" cy="208" r="2.2" fill="#0f172a" />
+                </>
+              ) : (
+                <>
+                  {/* White sclera + tracking pupils + catchlight */}
+                  <ellipse
+                    cx="550"
+                    cy="208"
+                    rx="5.4"
+                    ry="4.2"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="1.8"
+                  />
+                  <ellipse
+                    cx="570"
+                    cy="208"
+                    rx="5.4"
+                    ry="4.2"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="1.8"
+                  />
+                  <circle
+                    cx={550 + pupilShiftX * 0.7}
+                    cy={208 + pupilShiftY * 0.6}
+                    r="2.8"
+                    fill="#0f172a"
+                  />
+                  <circle
+                    cx={570 + pupilShiftX * 0.7}
+                    cy={208 + pupilShiftY * 0.6}
+                    r="2.8"
+                    fill="#0f172a"
+                  />
+                  <circle
+                    cx={549 + pupilShiftX * 0.7}
+                    cy={207 + pupilShiftY * 0.6}
+                    r="1"
+                    fill="#ffffff"
+                  />
+                  <circle
+                    cx={569 + pupilShiftX * 0.7}
+                    cy={207 + pupilShiftY * 0.6}
+                    r="1"
+                    fill="#ffffff"
+                  />
+                  {/* Determined Hawk-Eye Brows (always sharp, fiercer on Fierrazo!) */}
+                  <path
+                    d={
+                      showAimOverlay && activePower === 1
+                        ? "M 542 200 L 556 204 M 578 200 L 564 204"
+                        : "M 543 201 L 556 203 M 577 201 L 564 203"
+                    }
+                    stroke="#0f172a"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                  {/* Ice-Cold Golden Hawk Glint instead of nervous sweat when player charges Fierrazo! */}
+                  {showAimOverlay && activePower === 1 && !isAnimatingShot && (
+                    <path
+                      className="keylor-glint"
+                      d="M 594 192 L 596 198 L 602 200 L 596 202 L 594 208 L 592 202 L 586 200 L 592 198 Z"
+                      fill="#fde047"
+                      stroke="#0f172a"
+                      strokeWidth="1.4"
+                    />
+                  )}
+                </>
+              )}
+
+              {/* Expressive Mouth */}
+              {keeperMood === "saved" ? (
+                <path
+                  d="M 550 219 Q 560 229 570 219 Z"
+                  fill="#ffffff"
                   stroke="#0f172a"
                   strokeWidth="2.6"
+                  strokeLinejoin="round"
+                />
+              ) : keeperMood === "conceded" ? (
+                <ellipse cx="560" cy="222" rx="5.5" ry="4.5" fill="#0f172a" />
+              ) : (
+                <path
+                  d={
+                    showAimOverlay && activePower === 1
+                      ? "M 552 221 Q 560 219 569 218"
+                      : "M 552 220 Q 560 224 568 219"
+                  }
+                  fill="none"
+                  stroke="#0f172a"
+                  strokeWidth="2.8"
                   strokeLinecap="round"
                 />
               )}
             </>
-          )}
-
-          {/* Expressive Mouth */}
-          {keeperMood === "saved" ? (
-            <path
-              d="M 549 221 Q 560 232 571 221 Z"
-              fill="#ffffff"
-              stroke="#0f172a"
-              strokeWidth="2.8"
-              strokeLinejoin="round"
-            />
-          ) : keeperMood === "conceded" ? (
-            <ellipse
-              cx="560"
-              cy="224"
-              rx="6"
-              ry="5"
-              fill="#0f172a"
-            />
           ) : (
-            <path
-              d={
-                showAimOverlay && activePower === 1
-                  ? "M 551 225 Q 560 220 569 225"
-                  : "M 552 223 Q 560 228 568 223"
-              }
-              fill="none"
-              stroke="#0f172a"
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-          )}
+            <>
+              {/* === MEJENGA CLASSIC KEEPER === */}
+              <path
+                d="M 542 308 L 528 354 M 578 308 L 592 354"
+                stroke="#f8fafc"
+                strokeWidth="13"
+                strokeLinecap="round"
+              />
+              <path
+                d="M 542 308 L 535 332 M 578 308 L 585 332"
+                stroke="#0f172a"
+                strokeWidth="16"
+                strokeLinecap="round"
+              />
+              <ellipse cx="524" cy="356" rx="12" ry="6" fill="#0f172a" />
+              <ellipse cx="596" cy="356" rx="12" ry="6" fill="#0f172a" />
 
-          {/* Animated nervous sweat drop when charging Fierrazo */}
-          {showAimOverlay && activePower === 1 && !isAnimatingShot && (
-            <path
-              className="keeper-sweat-drop"
-              d="M 592 195 C 596 203 596 209 592 211 C 588 209 588 203 592 195 Z"
-              fill="#38bdf8"
-              stroke="#0f172a"
-              strokeWidth="2"
-            />
+              <rect
+                x="524"
+                y="240"
+                width="72"
+                height="72"
+                rx="18"
+                fill={keeperJerseyFill}
+                stroke="#0f172a"
+                strokeWidth="4.5"
+              />
+              <path
+                d="M 542 242 L 560 256 L 578 242"
+                fill="none"
+                stroke={keeperAccentFill}
+                strokeWidth="4"
+              />
+              <text
+                x="560"
+                y="286"
+                textAnchor="middle"
+                fill={keeperAccentFill}
+                fontFamily="Jockey One, sans-serif"
+                fontSize="28"
+              >
+                1
+              </text>
+
+              <g
+                className="keeper-arm keeper-arm--left"
+                transform={
+                  animFrame
+                    ? `translate(526, 256) rotate(${animFrame.keeper.leftArmDeg.toFixed(1)}) scale(${animFrame.keeper.leftArmScale.toFixed(2)}, 1) translate(-526, -256)`
+                    : undefined
+                }
+              >
+                <path
+                  d="M 526 256 Q 488 244 462 224"
+                  fill="none"
+                  stroke={keeperJerseyFill}
+                  strokeWidth="15"
+                  strokeLinecap="round"
+                />
+                <g transform="translate(454, 218)">
+                  <circle
+                    r="18"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="4.5"
+                  />
+                  <path
+                    d="M -7 -5 L -7 6 M 0 -7 L 0 6 M 7 -5 L 7 6"
+                    stroke="#cbd5e1"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </g>
+
+              <g
+                className="keeper-arm keeper-arm--right"
+                transform={
+                  animFrame
+                    ? `translate(594, 256) rotate(${animFrame.keeper.rightArmDeg.toFixed(1)}) scale(${animFrame.keeper.rightArmScale.toFixed(2)}, 1) translate(-594, -256)`
+                    : undefined
+                }
+              >
+                <path
+                  d="M 594 256 Q 632 244 658 224"
+                  fill="none"
+                  stroke={keeperJerseyFill}
+                  strokeWidth="15"
+                  strokeLinecap="round"
+                />
+                <g transform="translate(666, 218)">
+                  <circle
+                    r="18"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="4.5"
+                  />
+                  <path
+                    d="M -7 -5 L -7 6 M 0 -7 L 0 6 M 7 -5 L 7 6"
+                    stroke="#cbd5e1"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  />
+                </g>
+              </g>
+
+              <circle
+                cx="560"
+                cy="210"
+                r="25"
+                fill="#fed7aa"
+                stroke="#0f172a"
+                strokeWidth="4.5"
+              />
+              <path
+                d="M 536 202 Q 560 176 584 202 Z"
+                fill="#1e293b"
+                stroke="#0f172a"
+                strokeWidth="3.5"
+              />
+              <rect
+                x="536"
+                y="197"
+                width="48"
+                height="7"
+                rx="3"
+                fill="#1d4ed8"
+                stroke="#0f172a"
+                strokeWidth="2"
+              />
+
+              {keeperMood === "saved" ? (
+                <>
+                  <path
+                    d="M 545 212 Q 551 206 557 212"
+                    fill="none"
+                    stroke="#0f172a"
+                    strokeWidth="3.4"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M 563 212 Q 569 206 575 212"
+                    fill="none"
+                    stroke="#0f172a"
+                    strokeWidth="3.4"
+                    strokeLinecap="round"
+                  />
+                </>
+              ) : keeperMood === "conceded" ? (
+                <>
+                  <circle
+                    cx="551"
+                    cy="212"
+                    r="5.2"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="2.2"
+                  />
+                  <circle cx="551" cy="212" r="2.1" fill="#0f172a" />
+                  <circle
+                    cx="569"
+                    cy="212"
+                    r="5.2"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth="2.2"
+                  />
+                  <circle cx="569" cy="212" r="2.1" fill="#0f172a" />
+                </>
+              ) : (
+                <>
+                  <circle
+                    cx={551 + pupilShiftX}
+                    cy={212 + pupilShiftY}
+                    r="3.8"
+                    fill="#0f172a"
+                  />
+                  <circle
+                    cx={569 + pupilShiftX}
+                    cy={212 + pupilShiftY}
+                    r="3.8"
+                    fill="#0f172a"
+                  />
+                  {showAimOverlay && activePower === 1 && (
+                    <path
+                      d="M 544 205 L 556 208 M 576 205 L 564 208"
+                      stroke="#0f172a"
+                      strokeWidth="2.6"
+                      strokeLinecap="round"
+                    />
+                  )}
+                </>
+              )}
+
+              {keeperMood === "saved" ? (
+                <path
+                  d="M 549 221 Q 560 232 571 221 Z"
+                  fill="#ffffff"
+                  stroke="#0f172a"
+                  strokeWidth="2.8"
+                  strokeLinejoin="round"
+                />
+              ) : keeperMood === "conceded" ? (
+                <ellipse cx="560" cy="224" rx="6" ry="5" fill="#0f172a" />
+              ) : (
+                <path
+                  d={
+                    showAimOverlay && activePower === 1
+                      ? "M 551 225 Q 560 220 569 225"
+                      : "M 552 223 Q 560 228 568 223"
+                  }
+                  fill="none"
+                  stroke="#0f172a"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                />
+              )}
+
+              {showAimOverlay && activePower === 1 && !isAnimatingShot && (
+                <path
+                  className="keeper-sweat-drop"
+                  d="M 592 195 C 596 203 596 209 592 211 C 588 209 588 203 592 195 Z"
+                  fill="#38bdf8"
+                  stroke="#0f172a"
+                  strokeWidth="2"
+                />
+              )}
+            </>
           )}
           </g>
         </g>
