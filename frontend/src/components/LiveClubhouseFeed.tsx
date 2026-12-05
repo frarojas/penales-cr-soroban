@@ -7,15 +7,17 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  resolveActivityHeadline,
   shortenAddress,
   stroopsToXlm,
+  type OnChainActivityItem,
   type RawDuelMatch,
-} from "../lib/penalesContract";
-import type { OnChainActivityItem } from "../lib/activityFeed";
+} from "../lib/penalesMeta";
 
 interface LiveClubhouseFeedProps {
   openDuels: RawDuelMatch[];
   activityItems: OnChainActivityItem[];
+  nicknameMap: Record<string, string>;
   walletAddress: string | null;
   isBusy: boolean;
   isLoadingFeed: boolean;
@@ -27,6 +29,7 @@ interface LiveClubhouseFeedProps {
 export function LiveClubhouseFeed({
   openDuels,
   activityItems,
+  nicknameMap,
   walletAddress,
   isBusy,
   isLoadingFeed,
@@ -70,6 +73,7 @@ export function LiveClubhouseFeed({
               const isMine = walletAddress === duel.creator;
               const stakeXlm = stroopsToXlm(duel.stake);
               const isKeylor = duel.difficulty === 1;
+              const creatorNick = nicknameMap[duel.creator];
               return (
                 <li key={String(duel.duel_id)} className="duel-lobby-row">
                   <div className="duel-lobby-row__info">
@@ -94,7 +98,15 @@ export function LiveClubhouseFeed({
                       </span>
                     </div>
                     <p className="duel-lobby-row__meta">
-                      Creador: <code>{shortenAddress(duel.creator, 5, 4)}</code>{" "}
+                      Creador:{" "}
+                      {creatorNick ? (
+                        <>
+                          <strong>{creatorNick}</strong>{" "}
+                          <code>({shortenAddress(duel.creator, 4, 4)})</code>
+                        </>
+                      ) : (
+                        <code>{shortenAddress(duel.creator, 5, 4)}</code>
+                      )}{" "}
                       · Meta a vencer:{" "}
                       <strong>
                         {duel.creator_goals}/5 ({duel.creator_score} pts)
@@ -182,7 +194,7 @@ export function LiveClubhouseFeed({
               >
                 <div className="activity-feed-row__main">
                   <strong className="activity-feed-row__headline">
-                    {item.headline}
+                    {resolveActivityHeadline(item, nicknameMap)}
                   </strong>
                   <span className="activity-feed-row__detail">
                     {item.detail}

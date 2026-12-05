@@ -1,4 +1,4 @@
-import type { AimZone, RawKickRecord, ShotPowerMode } from "./penalesContract";
+import type { AimZone, RawKickRecord, ShotPowerMode } from "./penalesMeta";
 
 export const BALL_ORIGIN = { x: 560, y: 520 };
 export const GOAL_LINE_Y = 358;

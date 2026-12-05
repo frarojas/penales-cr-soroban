@@ -11,7 +11,7 @@ import {
   EXPLORER_CONTRACT_URL,
   shortenAddress,
   STELLAR_LAB_URL,
-} from "../lib/penalesContract";
+} from "../lib/penalesMeta";
 import type { LiveTtlSnapshot } from "../lib/ttlInspector";
 import { CopyIdButton } from "./CopyIdButton";
 

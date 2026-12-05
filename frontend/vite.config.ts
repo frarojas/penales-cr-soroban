@@ -11,11 +11,19 @@ export default defineConfig({
   },
   build: {
     target: "esnext",
+    // `@stellar/stellar-sdk` is strictly lazy-loaded via dynamic `import()` after first paint,
+    // so initial Práctica Libre loads without waiting for the ~145 kB gzipped Stellar chunk.
+    chunkSizeWarningLimit: 720,
     rollupOptions: {
       output: {
-        manualChunks: {
-          stellar: ["@stellar/stellar-sdk"],
-          wallets: ["@creit-tech/stellar-wallets-kit"],
+        manualChunks(id) {
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/")
+          ) {
+            return "react-vendor";
+          }
+          return undefined;
         },
       },
     },

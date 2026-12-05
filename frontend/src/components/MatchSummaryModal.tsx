@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
   Copy,
+  Download,
   Link2,
   RotateCcw,
   Share2,
@@ -11,12 +12,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  formatPlayerLabel,
   shortenAddress,
   stroopsToXlm,
   type DifficultyMode,
   type RawDuelMatch,
   type RawKickRecord,
-} from "../lib/penalesContract";
+} from "../lib/penalesMeta";
+import { downloadMatchPosterPng } from "../lib/shareCardCanvas";
 
 export interface MatchSummaryData {
   mode: "warmup" | "free" | "pot" | "duel";
@@ -34,6 +37,8 @@ export interface MatchSummaryData {
 
 interface MatchSummaryModalProps {
   summary: MatchSummaryData | null;
+  nicknameMap: Record<string, string>;
+  unlockedBadgesCount?: number;
   onClose: () => void;
   onPlayAgain: () => void;
 }
@@ -61,11 +66,37 @@ export function buildDuelShareUrl(duelId: bigint | number): string {
 
 export function MatchSummaryModal({
   summary,
+  nicknameMap,
+  unlockedBadgesCount = 0,
   onClose,
   onPlayAgain,
 }: MatchSummaryModalProps) {
   const [copiedCard, setCopiedCard] = useState(false);
   const [copiedDuelLink, setCopiedDuelLink] = useState(false);
+  const [downloadedPng, setDownloadedPng] = useState(false);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (!summary) return;
+    prevFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    closeBtnRef.current?.focus();
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prevFocusRef.current?.focus();
+    };
+  }, [summary, onClose]);
 
   if (!summary) return null;
 
@@ -140,6 +171,16 @@ export function MatchSummaryModal({
     }
   };
 
+  const handleDownloadPoster = () => {
+    try {
+      downloadMatchPosterPng(summary, nicknameMap, unlockedBadgesCount);
+      setDownloadedPng(true);
+      window.setTimeout(() => setDownloadedPng(false), 2200);
+    } catch {
+      // Ignore canvas export failures
+    }
+  };
+
   const handleCopyDuelLink = async () => {
     if (!duelUrl) return;
     try {
@@ -163,6 +204,7 @@ export function MatchSummaryModal({
     >
       <div className="summary-modal-card">
         <button
+          ref={closeBtnRef}
           type="button"
           className="summary-modal-close"
           onClick={onClose}
@@ -273,21 +315,37 @@ export function MatchSummaryModal({
           <div className="summary-duel-box summary-duel-box--resolved">
             <div className="summary-duel-box__head">
               <Trophy size={18} strokeWidth={2.2} aria-hidden="true" />
-              <strong>Marcador Oficial del Duelo #{String(summary.duel.duel_id)}</strong>
+              <strong>
+                Marcador Oficial del Duelo #{String(summary.duel.duel_id)}
+              </strong>
             </div>
             <div className="summary-duel-versus">
               <div>
-                <span>Creador ({shortenAddress(summary.duel.creator, 4, 4)})</span>
+                <span>
+                  Creador (
+                  {formatPlayerLabel(summary.duel.creator, nicknameMap, 4, 4)})
+                </span>
                 <strong>
-                  {summary.duel.creator_goals}/5 ({summary.duel.creator_score} pts)
+                  {summary.duel.creator_goals}/5 ({summary.duel.creator_score}{" "}
+                  pts)
                 </strong>
+                {nicknameMap[summary.duel.creator] && (
+                  <small className="summary-duel-addr">
+                    {shortenAddress(summary.duel.creator, 4, 4)}
+                  </small>
+                )}
               </div>
               <span className="summary-duel-vs">VS</span>
               <div>
                 <span>
                   Retador (
                   {summary.duel.challenger
-                    ? shortenAddress(summary.duel.challenger, 4, 4)
+                    ? formatPlayerLabel(
+                        summary.duel.challenger,
+                        nicknameMap,
+                        4,
+                        4
+                      )
                     : "—"}
                   )
                 </span>
@@ -295,12 +353,18 @@ export function MatchSummaryModal({
                   {summary.duel.challenger_goals}/5 (
                   {summary.duel.challenger_score} pts)
                 </strong>
+                {summary.duel.challenger &&
+                  nicknameMap[summary.duel.challenger] && (
+                    <small className="summary-duel-addr">
+                      {shortenAddress(summary.duel.challenger, 4, 4)}
+                    </small>
+                  )}
               </div>
             </div>
           </div>
         )}
 
-        {/* Shareable Wordle preview + CTA row */}
+        {/* Shareable Wordle + PNG Poster + CTA row */}
         <div className="summary-modal-actions">
           <button
             type="button"
@@ -312,9 +376,20 @@ export function MatchSummaryModal({
             ) : (
               <Share2 size={17} strokeWidth={2.2} aria-hidden="true" />
             )}
-            <span>
-              {copiedCard ? "¡Copiado para compartir!" : "Compartir resultado"}
-            </span>
+            <span>{copiedCard ? "¡Copiado!" : "Copiar texto"}</span>
+          </button>
+
+          <button
+            type="button"
+            className="btn-poster-download"
+            onClick={handleDownloadPoster}
+          >
+            {downloadedPng ? (
+              <Check size={16} strokeWidth={2.4} aria-hidden="true" />
+            ) : (
+              <Download size={16} strokeWidth={2.2} aria-hidden="true" />
+            )}
+            <span>{downloadedPng ? "¡PNG listo!" : "Descargar PNG"}</span>
           </button>
 
           <button
@@ -326,7 +401,7 @@ export function MatchSummaryModal({
             }}
           >
             <RotateCcw size={16} strokeWidth={2.2} aria-hidden="true" />
-            <span>Jugar otra tanda</span>
+            <span>Jugar otra</span>
           </button>
         </div>
 

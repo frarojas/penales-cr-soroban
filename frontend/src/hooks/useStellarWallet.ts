@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { contract } from "@stellar/stellar-sdk";
-import { NETWORK_PASSPHRASE } from "../lib/penalesContract";
+import { NETWORK_PASSPHRASE } from "../lib/penalesMeta";
 
 type WalletKitModule = typeof import("@creit-tech/stellar-wallets-kit");
 

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import * as StellarSdk from "@stellar/stellar-sdk";
 import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  CloudRain,
   ExternalLink,
   Flame,
   Play,
+  Radio,
   RotateCcw,
   Shield,
   Sparkles,
@@ -17,44 +18,24 @@ import {
   Wallet,
 } from "lucide-react";
 import {
-  acceptDuelTx,
-  cancelDuelTx,
-  checkAccountFunded,
-  createDuelTx,
+  buildNicknameMap,
+  countUnlockedBadges,
   EXPLORER_CONTRACT_URL,
-  fetchArenaOverview,
-  fetchDuel,
-  fetchPlayerState,
-  forfeitSeriesTx,
-  fundTestnetAccount,
-  getOrCreateFundedSessionKeypair,
-  getStoredSessionKeypair,
-  kickPenaltyTx,
-  makeKeypairSigner,
-  seedPrizePotTx,
-  setNicknameTx,
-  settleSeriesTx,
+  formatPlayerLabel,
   shortenAddress,
-  startSeriesTx,
   STELLAR_LAB_URL,
   stroopsToXlm,
   type AimZone,
   type DifficultyMode,
+  type OnChainActivityItem,
   type RawActiveSeries,
   type RawDuelMatch,
   type RawKickRecord,
   type RawLastRecap,
   type RawPlayerCareer,
   type ShotPowerMode,
-} from "./lib/penalesContract";
-import {
-  inspectContractTtls,
-  type LiveTtlSnapshot,
-} from "./lib/ttlInspector";
-import {
-  fetchRecentOnChainActivity,
-  type OnChainActivityItem,
-} from "./lib/activityFeed";
+} from "./lib/penalesMeta";
+import type { LiveTtlSnapshot } from "./lib/ttlInspector";
 import {
   installGlobalAudioUnlock,
   playKickStrikeSound,
@@ -64,6 +45,35 @@ import {
   triggerHaptic,
   unlockStadiumAudio,
 } from "./lib/stadiumAudio";
+
+type ContractModule = typeof import("./lib/penalesContract");
+type ActivityModule = typeof import("./lib/activityFeed");
+type TtlModule = typeof import("./lib/ttlInspector");
+
+let contractModPromise: Promise<ContractModule> | null = null;
+let activityModPromise: Promise<ActivityModule> | null = null;
+let ttlModPromise: Promise<TtlModule> | null = null;
+
+function loadContractMod(): Promise<ContractModule> {
+  if (!contractModPromise) {
+    contractModPromise = import("./lib/penalesContract");
+  }
+  return contractModPromise;
+}
+
+function loadActivityMod(): Promise<ActivityModule> {
+  if (!activityModPromise) {
+    activityModPromise = import("./lib/activityFeed");
+  }
+  return activityModPromise;
+}
+
+function loadTtlMod(): Promise<TtlModule> {
+  if (!ttlModPromise) {
+    ttlModPromise = import("./lib/ttlInspector");
+  }
+  return ttlModPromise;
+}
 import { useStellarWallet } from "./hooks/useStellarWallet";
 import { PitchArena } from "./components/PitchArena";
 import { TtlMonitorPanel } from "./components/TtlMonitorPanel";
@@ -217,12 +227,28 @@ function readDuelIdFromUrl(): bigint | null {
 
 export function App() {
   const wallet = useStellarWallet();
-  const sessionKpRef = useRef<StellarSdk.Keypair | null>(null);
+  const sessionKpRef = useRef<
+    Awaited<ReturnType<ContractModule["getOrCreateFundedSessionKeypair"]>> | null
+  >(null);
   const summaryTimerRef = useRef<number | null>(null);
 
   const [muted, setMuted] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("penales_cr_muted") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [ambienceOn, setAmbienceOn] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("penales_cr_ambience") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const [nightRain, setNightRain] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("penales_cr_rain") === "1";
     } catch {
       return false;
     }
@@ -261,6 +287,10 @@ export function App() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
   const [openDuels, setOpenDuels] = useState<RawDuelMatch[]>([]);
   const [activityItems, setActivityItems] = useState<OnChainActivityItem[]>([]);
+  const [nicknameMap, setNicknameMap] = useState<Record<string, string>>({});
+  const [localSessionPubKey, setLocalSessionPubKey] = useState<string | null>(
+    null
+  );
   const [isLoadingFeed, setIsLoadingFeed] = useState(true);
 
   const [activeSeries, setActiveSeries] = useState<RawActiveSeries | null>(null);
@@ -292,10 +322,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (muted) {
+    if (muted || !ambienceOn) {
       setStadiumAmbience(false);
     }
-  }, [muted]);
+  }, [muted, ambienceOn]);
 
   const scheduleSummaryModal = useCallback((data: MatchSummaryData) => {
     if (summaryTimerRef.current) {
@@ -316,7 +346,7 @@ export function App() {
         // Ignore storage restrictions
       }
       if (!next) {
-        setStadiumAmbience(true);
+        if (ambienceOn) setStadiumAmbience(true);
         playWhistleSound(false);
       } else {
         setStadiumAmbience(false);
@@ -325,11 +355,48 @@ export function App() {
     });
   };
 
+  const toggleAmbience = () => {
+    unlockStadiumAudio();
+    setAmbienceOn((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("penales_cr_ambience", next ? "1" : "0");
+      } catch {
+        // Ignore storage restrictions
+      }
+      setStadiumAmbience(next && !muted);
+      return next;
+    });
+  };
+
+  const toggleNightRain = () => {
+    setNightRain((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("penales_cr_rain", next ? "1" : "0");
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  };
+
   const refreshFeed = useCallback(async () => {
     setIsLoadingFeed(true);
     try {
-      const items = await fetchRecentOnChainActivity(8);
+      const [activityMod, contractMod] = await Promise.all([
+        loadActivityMod(),
+        loadContractMod(),
+      ]);
+      const items = await activityMod.fetchRecentOnChainActivity(8);
       setActivityItems(items);
+      const actorAddrs = items
+        .map((it) => it.actorAddress)
+        .filter((a): a is string => Boolean(a));
+      if (actorAddrs.length > 0) {
+        const fetchedNicks = await contractMod.fetchPlayerNicknames(actorAddrs);
+        setNicknameMap((prev) => ({ ...prev, ...fetchedNicks }));
+      }
     } catch {
       // Keep last known feed items if RPC fails
     } finally {
@@ -344,11 +411,21 @@ export function App() {
       setIsLoadingTtl(true);
       setIsLoadingFeed(true);
       try {
+        const [contractMod, ttlMod, activityMod] = await Promise.all([
+          loadContractMod(),
+          loadTtlMod(),
+          loadActivityMod(),
+        ]);
+
         const [arena, ttl, fetchedDuel, recentEvents] = await Promise.all([
-          fetchArenaOverview(),
-          inspectContractTtls(addr),
-          targetDuelId ? fetchDuel(targetDuelId).catch(() => null) : Promise.resolve(null),
-          fetchRecentOnChainActivity(8).catch(() => [] as OnChainActivityItem[]),
+          contractMod.fetchArenaOverview(),
+          ttlMod.inspectContractTtls(addr),
+          targetDuelId
+            ? contractMod.fetchDuel(targetDuelId).catch(() => null)
+            : Promise.resolve(null),
+          activityMod
+            .fetchRecentOnChainActivity(8)
+            .catch(() => [] as OnChainActivityItem[]),
         ]);
         setPrizePotXlm(arena.prizePotXlm);
         setEntryFeeXlm(arena.entryFeeXlm);
@@ -363,28 +440,58 @@ export function App() {
           setActiveDuel(fetchedDuel);
         }
 
+        const baseNickMap = buildNicknameMap(arena.leaderboard);
+        const addrPool: string[] = [];
+        for (const d of arena.openDuels) {
+          addrPool.push(d.creator);
+          if (d.challenger) addrPool.push(d.challenger);
+        }
+        if (fetchedDuel) {
+          addrPool.push(fetchedDuel.creator);
+          if (fetchedDuel.challenger) addrPool.push(fetchedDuel.challenger);
+        }
+        for (const ev of recentEvents) {
+          if (ev.actorAddress) addrPool.push(ev.actorAddress);
+        }
+
+        let playerCareerNick: { player: string; nickname: string } | null = null;
+
         if (addr) {
-          sessionKpRef.current = getStoredSessionKeypair(addr);
+          const storedKp = contractMod.getStoredSessionKeypair(addr);
+          sessionKpRef.current = storedKp;
+          setLocalSessionPubKey(storedKp ? storedKp.publicKey() : null);
+
           const [acct, pState] = await Promise.all([
-            checkAccountFunded(addr),
-            fetchPlayerState(addr),
+            contractMod.checkAccountFunded(addr),
+            contractMod.fetchPlayerState(addr),
           ]);
           setAccountFunded(acct.funded);
           setXlmBalance(acct.xlmBalance);
           setActiveSeries(pState.activeSeries);
           setLastRecap(pState.lastRecap);
           setCareer(pState.career);
+          if (pState.career.nickname) {
+            playerCareerNick = {
+              player: addr,
+              nickname: pState.career.nickname,
+            };
+            contractMod.cachePlayerNickname(addr, pState.career.nickname);
+          }
 
           if (pState.activeSeries) {
-            setDifficulty((pState.activeSeries.difficulty === 1 ? 1 : 0) as DifficultyMode);
+            setDifficulty(
+              (pState.activeSeries.difficulty === 1 ? 1 : 0) as DifficultyMode
+            );
             if (pState.activeSeries.duel_id > 0n) {
               setArenaMode("duel");
-              const d = await fetchDuel(pState.activeSeries.duel_id).catch(
-                () => null
-              );
+              const d = await contractMod
+                .fetchDuel(pState.activeSeries.duel_id)
+                .catch(() => null);
               if (d) {
                 setActiveDuel(d);
                 setUrlDuelId(d.duel_id);
+                addrPool.push(d.creator);
+                if (d.challenger) addrPool.push(d.challenger);
               }
             } else {
               setArenaMode(pState.activeSeries.with_pot ? "pot" : "free");
@@ -392,11 +499,28 @@ export function App() {
           }
         } else {
           sessionKpRef.current = null;
+          setLocalSessionPubKey(null);
           setAccountFunded(null);
           setXlmBalance(0);
           setActiveSeries(null);
           setLastRecap(null);
           setCareer(null);
+        }
+
+        const mergedInitial = {
+          ...baseNickMap,
+          ...(playerCareerNick
+            ? { [playerCareerNick.player]: playerCareerNick.nickname }
+            : {}),
+        };
+        setNicknameMap((prev) => ({ ...prev, ...mergedInitial }));
+
+        const missingAddrs = addrPool.filter((a) => !mergedInitial[a]);
+        if (missingAddrs.length > 0) {
+          const extraNicks = await contractMod.fetchPlayerNicknames(missingAddrs);
+          if (Object.keys(extraNicks).length > 0) {
+            setNicknameMap((prev) => ({ ...prev, ...extraNicks }));
+          }
         }
       } catch {
         // Keep honest state when RPC is unreachable
@@ -413,21 +537,23 @@ export function App() {
   }, [refreshAll, wallet.address]);
 
   const resolveMatchSigner = useCallback(
-    (
+    async (
       series: RawActiveSeries,
       playerAddr: string
-    ): {
+    ): Promise<{
       signerPublicKey: string;
       signTransaction: typeof wallet.signTransaction;
       isSessionKey: boolean;
-    } | null => {
+    } | null> => {
+      const contractMod = await loadContractMod();
       const storedKp =
-        sessionKpRef.current ?? getStoredSessionKeypair(playerAddr);
+        sessionKpRef.current ?? contractMod.getStoredSessionKeypair(playerAddr);
       if (storedKp && storedKp.publicKey() === series.session_key) {
         sessionKpRef.current = storedKp;
+        setLocalSessionPubKey(storedKp.publicKey());
         return {
           signerPublicKey: storedKp.publicKey(),
-          signTransaction: makeKeypairSigner(storedKp),
+          signTransaction: contractMod.makeKeypairSigner(storedKp),
           isSessionKey: true,
         };
       }
@@ -467,7 +593,8 @@ export function App() {
     setBusyOp("friendbot");
     setNotice(null);
     try {
-      await fundTestnetAccount(wallet.address);
+      const contractMod = await loadContractMod();
+      await contractMod.fundTestnetAccount(wallet.address);
       await refreshAll(wallet.address);
       setNotice({
         kind: "success",
@@ -496,10 +623,14 @@ export function App() {
     setBusyOp("start");
     setNotice(null);
     try {
-      const sessionKp = await getOrCreateFundedSessionKeypair(wallet.address);
+      const contractMod = await loadContractMod();
+      const sessionKp = await contractMod.getOrCreateFundedSessionKeypair(
+        wallet.address
+      );
       sessionKpRef.current = sessionKp;
+      setLocalSessionPubKey(sessionKp.publicKey());
 
-      const { series, txHash } = await startSeriesTx(
+      const { series, txHash } = await contractMod.startSeriesTx(
         wallet.address,
         withPot,
         difficulty,
@@ -543,10 +674,14 @@ export function App() {
     setBusyOp("duel-create");
     setNotice(null);
     try {
-      const sessionKp = await getOrCreateFundedSessionKeypair(wallet.address);
+      const contractMod = await loadContractMod();
+      const sessionKp = await contractMod.getOrCreateFundedSessionKeypair(
+        wallet.address
+      );
       sessionKpRef.current = sessionKp;
+      setLocalSessionPubKey(sessionKp.publicKey());
 
-      const { duel, txHash } = await createDuelTx(
+      const { duel, txHash } = await contractMod.createDuelTx(
         wallet.address,
         duelStakeXlm,
         difficulty,
@@ -594,10 +729,14 @@ export function App() {
     setBusyOp("duel-accept");
     setNotice(null);
     try {
-      const sessionKp = await getOrCreateFundedSessionKeypair(wallet.address);
+      const contractMod = await loadContractMod();
+      const sessionKp = await contractMod.getOrCreateFundedSessionKeypair(
+        wallet.address
+      );
       sessionKpRef.current = sessionKp;
+      setLocalSessionPubKey(sessionKp.publicKey());
 
-      const { duel, txHash } = await acceptDuelTx(
+      const { duel, txHash } = await contractMod.acceptDuelTx(
         wallet.address,
         duelToAccept.duel_id,
         sessionKp.publicKey(),
@@ -635,7 +774,8 @@ export function App() {
     setBusyOp("duel-cancel");
     setNotice(null);
     try {
-      const { duel, txHash } = await cancelDuelTx(
+      const contractMod = await loadContractMod();
+      const { duel, txHash } = await contractMod.cancelDuelTx(
         wallet.address,
         duelId,
         wallet.signTransaction
@@ -665,7 +805,7 @@ export function App() {
     powerOverride?: ShotPowerMode
   ) => {
     unlockStadiumAudio();
-    if (!muted) setStadiumAmbience(true);
+    if (!muted && ambienceOn) setStadiumAmbience(true);
     const aim = aimOverride ?? selectedAim;
     const power = powerOverride ?? selectedPower;
     setSelectedAim(aim);
@@ -720,7 +860,7 @@ export function App() {
     }
     if (!activeSeries || activeSeries.kicks_taken >= 5 || busyOp) return;
 
-    const signer = resolveMatchSigner(activeSeries, wallet.address);
+    const signer = await resolveMatchSigner(activeSeries, wallet.address);
     if (!signer) {
       setNotice({
         kind: "error",
@@ -739,7 +879,8 @@ export function App() {
     setNotice(null);
 
     try {
-      const { result, txHash } = await kickPenaltyTx(
+      const contractMod = await loadContractMod();
+      const { result, txHash } = await contractMod.kickPenaltyTx(
         wallet.address,
         aim,
         power,
@@ -751,7 +892,7 @@ export function App() {
 
       const resolvedDuel =
         result.duel_id > 0n
-          ? await fetchDuel(result.duel_id).catch(() => null)
+          ? await contractMod.fetchDuel(result.duel_id).catch(() => null)
           : null;
       if (resolvedDuel) {
         setActiveDuel(resolvedDuel);
@@ -815,7 +956,7 @@ export function App() {
     unlockStadiumAudio();
     if (!wallet.address || !activeSeries || busyOp) return;
 
-    const signer = resolveMatchSigner(activeSeries, wallet.address);
+    const signer = await resolveMatchSigner(activeSeries, wallet.address);
     if (!signer) {
       setNotice({
         kind: "error",
@@ -827,7 +968,8 @@ export function App() {
     setBusyOp("settle");
     setNotice(null);
     try {
-      const { summary, txHash } = await settleSeriesTx(
+      const contractMod = await loadContractMod();
+      const { summary, txHash } = await contractMod.settleSeriesTx(
         wallet.address,
         signer.signerPublicKey,
         signer.signTransaction
@@ -864,7 +1006,8 @@ export function App() {
     setBusyOp("forfeit");
     setNotice(null);
     try {
-      const txHash = await forfeitSeriesTx(
+      const contractMod = await loadContractMod();
+      const txHash = await contractMod.forfeitSeriesTx(
         wallet.address,
         wallet.signTransaction
       );
@@ -900,7 +1043,8 @@ export function App() {
     setBusyOp("seed");
     setNotice(null);
     try {
-      const { newPotXlm, txHash } = await seedPrizePotTx(
+      const contractMod = await loadContractMod();
+      const { newPotXlm, txHash } = await contractMod.seedPrizePotTx(
         wallet.address,
         5,
         wallet.signTransaction
@@ -930,11 +1074,17 @@ export function App() {
     setBusyOp("nickname");
     setNotice(null);
     try {
-      const { career: updatedCareer, txHash } = await setNicknameTx(
+      const contractMod = await loadContractMod();
+      const { career: updatedCareer, txHash } = await contractMod.setNicknameTx(
         wallet.address,
         nickname,
         wallet.signTransaction
       );
+      contractMod.cachePlayerNickname(wallet.address, updatedCareer.nickname);
+      setNicknameMap((prev) => ({
+        ...prev,
+        [wallet.address!]: updatedCareer.nickname,
+      }));
       setCareer(updatedCareer);
       await refreshAll(wallet.address);
       setNotice({
@@ -996,9 +1146,8 @@ export function App() {
 
   const hasLocalSessionKey = Boolean(
     activeSeries &&
-      wallet.address &&
-      (sessionKpRef.current ?? getStoredSessionKeypair(wallet.address))?.publicKey() ===
-        activeSeries.session_key
+      localSessionPubKey &&
+      localSessionPubKey === activeSeries.session_key
   );
 
   const isIncomingOpenDuel = Boolean(
@@ -1032,7 +1181,7 @@ export function App() {
         ? isIncomingOpenDuel && activeDuel
           ? isOwnOpenDuel
             ? `Tu Duelo #${String(activeDuel.duel_id)} espera rival (${activeDuel.creator_goals}/5 · ${activeDuel.creator_score} pts). Copiá el enlace o cancelalo abajo`
-            : `¡Te retó ${shortenAddress(activeDuel.creator, 4, 4)}! Meta: ${activeDuel.creator_goals}/5 (${activeDuel.creator_score} pts) · Apuesta: ${stroopsToXlm(activeDuel.stake).toFixed(2)} XLM`
+            : `¡Te retó ${formatPlayerLabel(activeDuel.creator, nicknameMap, 4, 4)}! Meta: ${activeDuel.creator_goals}/5 (${activeDuel.creator_score} pts) · Apuesta: ${stroopsToXlm(activeDuel.stake).toFixed(2)} XLM`
           : "Creá un Duelo 1v1 on-chain, pateá tus 5 penales y compartí el enlace para retar a un amigo"
         : arenaMode === "pot"
           ? `Firmás 1 sola vez abajo (${entryFeeXlm.toFixed(0)} XLM) · Pateás los 5 penales sin popups y cobrás automático en el 5.º`
@@ -1143,6 +1292,41 @@ export function App() {
 
             <button
               type="button"
+              className={`btn-icon-stadium${nightRain ? " btn-icon-stadium--active" : ""}`}
+              onClick={toggleNightRain}
+              aria-pressed={nightRain}
+              aria-label={
+                nightRain
+                  ? "Desactivar lluvia nocturna en el estadio"
+                  : "Activar lluvia nocturna en el estadio"
+              }
+              title={nightRain ? "Lluvia nocturna: ON" : "Lluvia nocturna: OFF"}
+            >
+              <CloudRain size={18} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className={`btn-icon-stadium btn-icon-stadium--secondary${
+                ambienceOn && !muted ? " btn-icon-stadium--active" : ""
+              }`}
+              onClick={toggleAmbience}
+              disabled={muted}
+              aria-pressed={ambienceOn && !muted}
+              aria-label={
+                ambienceOn
+                  ? "Silenciar murmullo de grada"
+                  : "Activar murmullo de grada"
+              }
+              title={
+                ambienceOn ? "Ambiente de grada: ON" : "Ambiente de grada: OFF"
+              }
+            >
+              <Radio size={18} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
               className="btn-icon-stadium"
               onClick={toggleMute}
               aria-label={
@@ -1249,6 +1433,7 @@ export function App() {
           lastKick={lastKick}
           shotSeq={shotSeq}
           muted={muted}
+          nightRain={nightRain}
           prizePotXlm={prizePotXlm}
           statusPrompt={statusPrompt}
         />
@@ -1591,6 +1776,7 @@ export function App() {
           <LiveClubhouseFeed
             openDuels={openDuels}
             activityItems={activityItems}
+            nicknameMap={nicknameMap}
             walletAddress={wallet.address}
             isBusy={Boolean(busyOp)}
             isLoadingFeed={isLoadingFeed}
@@ -1637,6 +1823,8 @@ export function App() {
 
       <MatchSummaryModal
         summary={summaryModal}
+        nicknameMap={nicknameMap}
+        unlockedBadgesCount={career ? countUnlockedBadges(career.badges) : 0}
         onClose={() => setSummaryModal(null)}
         onPlayAgain={() => {
           setRecentFinishedSnap(null);

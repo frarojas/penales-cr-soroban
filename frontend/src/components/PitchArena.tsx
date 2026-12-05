@@ -5,7 +5,7 @@ import type {
   DifficultyMode,
   RawKickRecord,
   ShotPowerMode,
-} from "../lib/penalesContract";
+} from "../lib/penalesMeta";
 import {
   BALL_ORIGIN,
   GOAL_TARGETS,
@@ -87,6 +87,7 @@ export interface PitchArenaProps {
   lastKick: RawKickRecord | null;
   shotSeq: number;
   muted: boolean;
+  nightRain?: boolean;
   prizePotXlm: number | null;
   statusPrompt: string;
 }
@@ -105,6 +106,24 @@ const CAMERA_FLASHES = [
   { x: 948, y: 258, delay: "1.1s" },
 ];
 
+const FIFTH_KICK_FLASHES = [
+  { x: 54, y: 232, delay: "0.2s" },
+  { x: 318, y: 224, delay: "0.8s" },
+  { x: 432, y: 218, delay: "0.4s" },
+  { x: 696, y: 218, delay: "1.0s" },
+  { x: 808, y: 226, delay: "0.5s" },
+  { x: 1076, y: 234, delay: "1.3s" },
+];
+
+const NIGHT_RAIN_STREAKS = Array.from({ length: 22 }, (_, i) => ({
+  id: i,
+  x: 40 + ((i * 53) % 1040),
+  y: 95 + ((i * 79) % 360),
+  len: 26 + (i % 3) * 10,
+  delay: `${((i * 0.13) % 1.1).toFixed(2)}s`,
+  duration: `${(0.75 + (i % 4) * 0.12).toFixed(2)}s`,
+}));
+
 export function PitchArena({
   canShootNow,
   isWarmupMode,
@@ -117,9 +136,11 @@ export function PitchArena({
   onShotLaunch,
   onShotImpact,
   isShooting,
+  kicks,
   lastKick,
   shotSeq,
   muted,
+  nightRain = false,
   prizePotXlm,
   statusPrompt,
 }: PitchArenaProps) {
@@ -636,15 +657,23 @@ export function PitchArena({
 
   const keeperJerseyFill = difficulty === 1 ? "#facc15" : "#e11d48";
   const keeperAccentFill = difficulty === 1 ? "#0f172a" : "#facc15";
+  const isDecisiveFifthKick = Boolean(
+    kicks.length === 4 && canShootNow && !isAnimatingShot
+  );
 
   return (
     <div className="flash-stage-wrap" style={stageShakeStyle}>
-      {isSlowMoReplay && (
+      {isSlowMoReplay ? (
         <div className="replay-live-pill" aria-live="polite">
           <span className="pulse-dot" aria-hidden="true" />
           <span>REPETICIÓN 0.4×</span>
         </div>
-      )}
+      ) : isDecisiveFifthKick ? (
+        <div className="fifth-kick-drama-pill" aria-live="polite">
+          <span className="pulse-dot" aria-hidden="true" />
+          <span>PENAL DECISIVO #5</span>
+        </div>
+      ) : null}
 
       {!isAnimatingShot && !isShooting && replayableKick && (
         <button
@@ -786,7 +815,7 @@ export function PitchArena({
           className={`floodlight-beams${
             goalCelebration
               ? " floodlight-beams--celebrate"
-              : isShooting
+              : isShooting || isDecisiveFifthKick
                 ? " floodlight-beams--tense"
                 : ""
           }`}
@@ -818,13 +847,18 @@ export function PitchArena({
           fill="#1e293b"
         />
 
-        {/* Subtle Stadium Camera Flashes in the Stands (outer g positions, inner g scales cleanly) */}
+        {/* Subtle Stadium Camera Flashes in the Stands (intensified on decisive 5th kick & goals) */}
         <g aria-hidden="true">
-          {CAMERA_FLASHES.map((fl, idx) => (
+          {(isDecisiveFifthKick || goalCelebration
+            ? [...CAMERA_FLASHES, ...FIFTH_KICK_FLASHES]
+            : CAMERA_FLASHES
+          ).map((fl, idx) => (
             <g key={idx} transform={`translate(${fl.x}, ${fl.y})`}>
               <g
                 className={`stadium-cam-flash${
-                  goalCelebration ? " stadium-cam-flash--fast" : ""
+                  goalCelebration || isDecisiveFifthKick
+                    ? " stadium-cam-flash--fast"
+                    : ""
                 }`}
                 style={{ animationDelay: fl.delay }}
               >
@@ -2176,6 +2210,29 @@ export function PitchArena({
                 />
               )
             )}
+          </g>
+        )}
+
+        {/* Optional Costa Rican Night Rain Overlay (disabled automatically under prefers-reduced-motion) */}
+        {nightRain && (
+          <g className="stadium-rain-layer" aria-hidden="true" pointerEvents="none">
+            {NIGHT_RAIN_STREAKS.map((drop) => (
+              <line
+                key={drop.id}
+                x1={drop.x}
+                y1={drop.y}
+                x2={drop.x - 8}
+                y2={drop.y + drop.len}
+                stroke="rgba(186, 230, 253, 0.36)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                className="stadium-rain-streak"
+                style={{
+                  animationDelay: drop.delay,
+                  animationDuration: drop.duration,
+                }}
+              />
+            ))}
           </g>
         )}
 

@@ -7,7 +7,7 @@ import {
   stroopsToXlm,
   type RawLastRecap,
   type RawPlayerCareer,
-} from "../lib/penalesContract";
+} from "../lib/penalesMeta";
 
 export interface LeaderboardRow {
   player: string;

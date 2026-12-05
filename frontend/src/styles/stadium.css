@@ -2737,6 +2737,10 @@ button:disabled {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .stadium-rain-layer {
+    display: none;
+  }
+
   *,
   *::before,
   *::after {
@@ -2744,4 +2748,95 @@ button:disabled {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* =========================================================
+   v4.1 ADDITIONS: NIGHT RAIN, 5TH-KICK DRAMA & PNG POSTER BUTTON
+   ========================================================= */
+
+.btn-icon-stadium--active {
+  border-color: var(--color-trophy-gold);
+  color: var(--color-trophy-gold);
+  background-color: rgba(250, 204, 21, 0.14);
+}
+
+.fifth-kick-drama-pill {
+  position: absolute;
+  top: 46px;
+  left: 14px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 2px solid var(--color-stadium-navy);
+  background-color: var(--color-trophy-gold);
+  color: var(--color-stadium-navy);
+  font-family: var(--font-condensed);
+  font-size: 0.94rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  box-shadow: var(--shadow-float);
+  pointer-events: none;
+}
+
+.stadium-rain-streak {
+  animation-name: stadium-rain-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes stadium-rain-fall {
+  0% {
+    transform: translate3d(24px, -70px, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate3d(-44px, 195px, 0);
+    opacity: 0;
+  }
+}
+
+.btn-poster-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 15px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-stadium-navy);
+  background-color: var(--color-trophy-gold);
+  color: var(--color-stadium-navy);
+  font-family: var(--font-condensed);
+  font-size: 0.95rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.btn-poster-download:hover {
+  background-color: #fde047;
+}
+
+@media (max-width: 480px) {
+  .btn-icon-stadium--secondary {
+    display: none;
+  }
+}
+
+.summary-duel-addr {
+  display: block;
+  margin-top: 2px;
+  font-family: monospace;
+  font-size: 0.74rem;
+  color: var(--color-ink-warm);
 }

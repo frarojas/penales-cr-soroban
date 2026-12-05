@@ -3,7 +3,7 @@ import {
   CONTRACT_ID,
   READ_ONLY_SOURCE,
   TESTNET_RPC_URL,
-} from "./penalesContract";
+} from "./penalesMeta";
 
 export const DAY_IN_LEDGERS = 17_280;
 export const INSTANCE_MAX_LEDGERS = 30 * DAY_IN_LEDGERS; // 518,400

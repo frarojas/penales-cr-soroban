@@ -1,167 +1,60 @@
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { contract } from "@stellar/stellar-sdk";
+import {
+  CONTRACT_ID,
+  NETWORK_PASSPHRASE,
+  READ_ONLY_SOURCE,
+  TESTNET_HORIZON_URL,
+  TESTNET_RPC_URL,
+  stroopsToXlm,
+  xlmToStroops,
+  type AimZone,
+  type DifficultyMode,
+  type RawActiveSeries,
+  type RawDuelMatch,
+  type RawGlobalStats,
+  type RawKickResult,
+  type RawLastRecap,
+  type RawLeaderboardEntry,
+  type RawPlayerCareer,
+  type RawSettleSummary,
+  type ShotPowerMode,
+} from "./penalesMeta.ts";
 
-export const CONTRACT_ID =
-  "CBISUZG36NJ6NHC3GNWOS3H2FACFGBHYOWOA3XRANN4YDEAPP5OGZTWE";
-export const NATIVE_XLM_SAC_ID =
-  "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
-export const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
-export const TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org";
-export const NETWORK_PASSPHRASE = StellarSdk.Networks.TESTNET;
-export const STROOPS_PER_XLM = 10_000_000;
-export const EXPLORER_CONTRACT_URL = `https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}`;
-export const STELLAR_LAB_URL = `https://lab.stellar.org/r/testnet/contract/${CONTRACT_ID}`;
-
-/**
- * Valid funded Testnet public key used strictly for read-only simulation
- * before a player connects their own Stellar wallet.
- */
-export const READ_ONLY_SOURCE =
-  "GCJLYYUL76PUNEYTUMAQHDUHZQEVGUDODZVDE2H6ZFN3KWH4OCUQ5UKS";
-
-/**
- * 5 real target zones on the goalmouth:
- * 0 = Ángulo Izq, 1 = Raso Izq, 2 = Panenka (Centro), 3 = Ángulo Der, 4 = Raso Der
- */
-export type AimZone = 0 | 1 | 2 | 3 | 4;
-export type ShotPowerMode = 0 | 1; // 0 = Colocado, 1 = Fierrazo
-export type DifficultyMode = 0 | 1; // 0 = Mejenga, 1 = Modo Keylor (1.5x pts)
-
-export interface BadgeMeta {
-  bit: number;
-  label: string;
-  desc: string;
-}
-
-export const BADGE_CATALOG: BadgeMeta[] = [
-  { bit: 1 << 0, label: "Debut Ganador", desc: "Ganar una tanda con 3+ goles" },
-  { bit: 1 << 1, label: "Invicto 5/5", desc: "Meter los 5 penales sin fallar" },
-  { bit: 1 << 2, label: "Matagigantes", desc: "Ganarle una tanda a Modo Keylor" },
-  { bit: 1 << 3, label: "Sangre Fría", desc: "Anotar un gol Panenka al centro" },
-  { bit: 1 << 4, label: "Rey del 1v1", desc: "Ganar un Duelo 1v1 on-chain" },
-  { bit: 1 << 5, label: "Cazador de Pozo", desc: "Cobrar premio XLM del pozo" },
-];
-
-export function countUnlockedBadges(bitmask: number): number {
-  let count = 0;
-  for (const b of BADGE_CATALOG) {
-    if ((bitmask & b.bit) !== 0) count += 1;
-  }
-  return count;
-}
-
-export interface RawKickRecord {
-  kick_number: number;
-  aim: number;
-  power: number;
-  keeper_dive: number;
-  outcome: number; // 0 = Gol, 1 = Atajada, 2 = Travesaño
-  points_awarded: number;
-}
-
-export interface RawActiveSeries {
-  player: string;
-  session_key: string;
-  session_expires_ledger: number;
-  with_pot: boolean;
-  difficulty: number;
-  duel_id: bigint;
-  entry_paid: bigint;
-  kicks_taken: number;
-  goals: number;
-  current_streak: number;
-  score: number;
-  started_ledger: number;
-  kicks: RawKickRecord[];
-}
-
-export interface RawLastRecap {
-  player: string;
-  with_pot: boolean;
-  difficulty: number;
-  duel_id: bigint;
-  goals: number;
-  score: number;
-  won: boolean;
-  payout: bigint;
-  settled_ledger: number;
-  kicks: RawKickRecord[];
-}
-
-export interface RawPlayerCareer {
-  player: string;
-  nickname: string;
-  badges: number;
-  series_played: number;
-  series_won: number;
-  total_goals: number;
-  best_score: number;
-  perfect_fives: number;
-  total_xlm_won: bigint;
-  last_played_ledger: number;
-}
-
-export interface RawLeaderboardEntry {
-  player: string;
-  nickname: string;
-  badges: number;
-  best_score: number;
-  total_goals: number;
-  series_won: number;
-  perfect_fives: number;
-}
-
-export interface RawGlobalStats {
-  total_series: number;
-  total_kicks: number;
-  total_goals: number;
-  prize_pot: bigint;
-  duel_escrow: bigint;
-  total_duels: number;
-  entry_fee: bigint;
-  token: string;
-}
-
-export interface RawSettleSummary {
-  goals: number;
-  score: number;
-  difficulty: number;
-  won: boolean;
-  perfect: boolean;
-  payout: bigint;
-  career: RawPlayerCareer;
-}
-
-export interface RawDuelMatch {
-  duel_id: bigint;
-  creator: string;
-  challenger?: string;
-  stake: bigint;
-  difficulty: number;
-  status: number;
-  creator_goals: number;
-  creator_score: number;
-  creator_kicks: RawKickRecord[];
-  challenger_goals: number;
-  challenger_score: number;
-  challenger_kicks: RawKickRecord[];
-  winner?: string;
-  is_tie: boolean;
-  created_ledger: number;
-  resolved_ledger: number;
-}
-
-export interface RawKickResult {
-  record: RawKickRecord;
-  auto_settled: boolean;
-  final_goals: number;
-  final_score: number;
-  final_won: boolean;
-  final_perfect: boolean;
-  final_payout: bigint;
-  duel_id: bigint;
-  duel_status: number;
-}
+export {
+  BADGE_CATALOG,
+  CONTRACT_ID,
+  EXPLORER_CONTRACT_URL,
+  NATIVE_XLM_SAC_ID,
+  NETWORK_PASSPHRASE,
+  READ_ONLY_SOURCE,
+  STELLAR_LAB_URL,
+  STROOPS_PER_XLM,
+  TESTNET_HORIZON_URL,
+  TESTNET_RPC_URL,
+  buildNicknameMap,
+  countUnlockedBadges,
+  formatPlayerLabel,
+  formatPosterFilename,
+  resolveActivityHeadline,
+  shortenAddress,
+  stroopsToXlm,
+  xlmToStroops,
+  type AimZone,
+  type BadgeMeta,
+  type DifficultyMode,
+  type OnChainActivityItem,
+  type RawActiveSeries,
+  type RawDuelMatch,
+  type RawGlobalStats,
+  type RawKickRecord,
+  type RawKickResult,
+  type RawLastRecap,
+  type RawLeaderboardEntry,
+  type RawPlayerCareer,
+  type RawSettleSummary,
+  type ShotPowerMode,
+} from "./penalesMeta.ts";
 
 interface PenalesContractMethods {
   set_nickname: (
@@ -241,21 +134,7 @@ interface PenalesContractMethods {
   ) => Promise<contract.AssembledTransaction<RawDuelMatch[]>>;
 }
 
-export function stroopsToXlm(stroops: bigint | number): number {
-  return Number(stroops) / STROOPS_PER_XLM;
-}
-
-export function xlmToStroops(xlm: number): bigint {
-  if (!Number.isFinite(xlm) || xlm < 0) {
-    throw new Error("El monto en XLM no puede ser negativo.");
-  }
-  return BigInt(Math.round(xlm * STROOPS_PER_XLM));
-}
-
-export function shortenAddress(address: string, head = 6, tail = 5): string {
-  if (!address || address.length <= head + tail + 3) return address;
-  return `${address.slice(0, head)}…${address.slice(-tail)}`;
-}
+// Helpers re-exported from ./penalesMeta.ts above.
 
 const CONTRACT_ERROR_MESSAGES: Record<number, string> = {
   1: "Ya tenés una tanda activa en curso. Terminá los 5 tiros o abandonala para abrir otra.",
@@ -319,6 +198,10 @@ function unwrapContractResult<T>(res: unknown): T {
 
 function sessionStorageKey(player: string): string {
   return `penales_cr_session_v4_${player}`;
+}
+
+export function getStoredSessionPublicKey(player: string): string | null {
+  return getStoredSessionKeypair(player)?.publicKey() ?? null;
 }
 
 export function getStoredSessionKeypair(
@@ -435,6 +318,58 @@ export async function fetchPlayerState(player: string) {
     lastRecap: lastRecap ?? null,
     career,
   };
+}
+
+const nicknameRpcCache = new Map<string, string>();
+
+export async function fetchPlayerNicknames(
+  addresses: string[]
+): Promise<Record<string, string>> {
+  const unique = Array.from(
+    new Set(addresses.filter((a) => Boolean(a) && a.startsWith("G")))
+  );
+  const result: Record<string, string> = {};
+  const toFetch: string[] = [];
+
+  for (const addr of unique) {
+    if (nicknameRpcCache.has(addr)) {
+      const cached = nicknameRpcCache.get(addr) ?? "";
+      if (cached) result[addr] = cached;
+    } else if (toFetch.length < 10) {
+      toFetch.push(addr);
+    }
+  }
+
+  if (toFetch.length > 0) {
+    try {
+      const client = await getClient();
+      const settled = await Promise.allSettled(
+        toFetch.map(async (player) => {
+          const tx = await client.get_career({ player });
+          const career = unwrapContractResult<RawPlayerCareer>(tx.result);
+          return { player, nickname: career.nickname?.trim() ?? "" };
+        })
+      );
+      for (const item of settled) {
+        if (item.status === "fulfilled") {
+          nicknameRpcCache.set(item.value.player, item.value.nickname);
+          if (item.value.nickname) {
+            result[item.value.player] = item.value.nickname;
+          }
+        }
+      }
+    } catch {
+      // Fall back gracefully to short addresses
+    }
+  }
+
+  return result;
+}
+
+export function cachePlayerNickname(player: string, nickname: string): void {
+  if (player && nickname.trim()) {
+    nicknameRpcCache.set(player, nickname.trim());
+  }
 }
 
 export async function fetchDuel(
