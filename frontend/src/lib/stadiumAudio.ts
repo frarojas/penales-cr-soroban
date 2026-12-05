@@ -1,7 +1,9 @@
 let sharedCtx: AudioContext | null = null;
 let masterBus: GainNode | null = null;
 let noiseCache: AudioBuffer | null = null;
+let pinkNoiseCache: AudioBuffer | null = null;
 let unlockHooked = false;
+let onAudioUnlockedCallback: (() => void) | null = null;
 
 function ensureGraph(): { ctx: AudioContext; bus: GainNode } | null {
   if (typeof window === "undefined") return null;
@@ -33,7 +35,7 @@ function getWhiteNoiseBuffer(ctx: AudioContext): AudioBuffer {
   if (noiseCache && noiseCache.sampleRate === ctx.sampleRate) {
     return noiseCache;
   }
-  const length = Math.floor(ctx.sampleRate * 1.6);
+  const length = Math.floor(ctx.sampleRate * 3.5);
   const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
   const channel = buffer.getChannelData(0);
   for (let i = 0; i < length; i += 1) {
@@ -44,14 +46,61 @@ function getWhiteNoiseBuffer(ctx: AudioContext): AudioBuffer {
 }
 
 /**
+ * Generates a warm, 4-second seamless pink-noise buffer (Paul Kellet's filter)
+ * ideal for realistic crowd ambience and natural rain without harsh hiss or looping seams.
+ */
+function getPinkNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (pinkNoiseCache && pinkNoiseCache.sampleRate === ctx.sampleRate) {
+    return pinkNoiseCache;
+  }
+  const length = Math.floor(ctx.sampleRate * 4.0);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const channel = buffer.getChannelData(0);
+  let b0 = 0;
+  let b1 = 0;
+  let b2 = 0;
+  let b3 = 0;
+  let b4 = 0;
+  let b5 = 0;
+  let b6 = 0;
+  for (let i = 0; i < length; i += 1) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + white * 0.0555179;
+    b1 = 0.99332 * b1 + white * 0.0750759;
+    b2 = 0.969 * b2 + white * 0.153852;
+    b3 = 0.8665 * b3 + white * 0.3104856;
+    b4 = 0.55 * b4 + white * 0.5329522;
+    b5 = -0.7616 * b5 - white * 0.016898;
+    channel[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+    b6 = white * 0.115926;
+  }
+  // Crossfade last 0.15s into start for a clickless loop
+  const fadeSamples = Math.floor(ctx.sampleRate * 0.15);
+  for (let i = 0; i < fadeSamples; i += 1) {
+    const t = i / fadeSamples;
+    channel[length - fadeSamples + i] =
+      channel[length - fadeSamples + i] * (1 - t) + channel[i] * t;
+  }
+  pinkNoiseCache = buffer;
+  return buffer;
+}
+
+/**
  * Unlocks Web Audio synchronously inside a direct user gesture (pointerdown / click / keydown).
  */
 export function unlockStadiumAudio(): void {
   const graph = ensureGraph();
   if (!graph) return;
   const { ctx } = graph;
+  const notifyUnlocked = () => {
+    if (onAudioUnlockedCallback) {
+      onAudioUnlockedCallback();
+    }
+  };
   if (ctx.state === "suspended") {
-    void ctx.resume();
+    void ctx.resume().then(notifyUnlocked).catch(() => {});
+  } else {
+    notifyUnlocked();
   }
   try {
     const silent = ctx.createBuffer(1, 1, ctx.sampleRate);
@@ -64,7 +113,10 @@ export function unlockStadiumAudio(): void {
   }
 }
 
-export function installGlobalAudioUnlock(): void {
+export function installGlobalAudioUnlock(onUnlocked?: () => void): void {
+  if (onUnlocked) {
+    onAudioUnlockedCallback = onUnlocked;
+  }
   if (unlockHooked || typeof window === "undefined") return;
   unlockHooked = true;
   const handler = () => {
@@ -143,7 +195,10 @@ export function playAimTickSound(muted: boolean, isBlast: boolean): void {
 
     osc.type = isBlast ? "sawtooth" : "triangle";
     osc.frequency.setValueAtTime(isBlast ? 760 : 520, now);
-    osc.frequency.exponentialRampToValueAtTime(isBlast ? 1040 : 680, now + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(
+      isBlast ? 1040 : 680,
+      now + 0.045
+    );
 
     const filter = ctx.createBiquadFilter();
     filter.type = "lowpass";
@@ -221,18 +276,18 @@ export function playShotOutcomeSound(
 
       // 2. Stadium crowd roar swell
       const crowd = ctx.createBufferSource();
-      crowd.buffer = getWhiteNoiseBuffer(ctx);
+      crowd.buffer = getPinkNoiseBuffer(ctx);
       const crowdFilter = ctx.createBiquadFilter();
       crowdFilter.type = "bandpass";
       crowdFilter.frequency.setValueAtTime(520, now);
       crowdFilter.frequency.linearRampToValueAtTime(1280, now + 0.28);
       crowdFilter.frequency.linearRampToValueAtTime(760, now + 1.25);
-      crowdFilter.Q.setValueAtTime(0.85, now);
+      crowdFilter.Q.setValueAtTime(0.75, now);
 
       const crowdGain = ctx.createGain();
       crowdGain.gain.setValueAtTime(0.001, now);
-      crowdGain.gain.linearRampToValueAtTime(0.42, now + 0.14);
-      crowdGain.gain.setValueAtTime(0.36, now + 0.65);
+      crowdGain.gain.linearRampToValueAtTime(0.55, now + 0.14);
+      crowdGain.gain.setValueAtTime(0.46, now + 0.65);
       crowdGain.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
 
       crowd.connect(crowdFilter);
@@ -298,15 +353,15 @@ export function playShotOutcomeSound(
     glove.stop(now + 0.19);
 
     const groan = ctx.createBufferSource();
-    groan.buffer = getWhiteNoiseBuffer(ctx);
+    groan.buffer = getPinkNoiseBuffer(ctx);
     const groanFilter = ctx.createBiquadFilter();
     groanFilter.type = "bandpass";
     groanFilter.frequency.setValueAtTime(460, now + 0.04);
     groanFilter.frequency.exponentialRampToValueAtTime(240, now + 0.52);
-    groanFilter.Q.setValueAtTime(2.2, now);
+    groanFilter.Q.setValueAtTime(2.0, now);
     const groanGain = ctx.createGain();
     groanGain.gain.setValueAtTime(0.001, now + 0.04);
-    groanGain.gain.linearRampToValueAtTime(0.32, now + 0.14);
+    groanGain.gain.linearRampToValueAtTime(0.42, now + 0.14);
     groanGain.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
     groan.connect(groanFilter);
     groanFilter.connect(groanGain);
@@ -317,22 +372,26 @@ export function playShotOutcomeSound(
 }
 
 // =========================================================
-// Subtle Stadium Crowd Ambience Bed & Mobile Haptics
+// Living Stadium Crowd Ambience Bed & Night Rain Shower Audio
 // =========================================================
 
-let ambienceNode: AudioBufferSourceNode | null = null;
-let ambienceGain: GainNode | null = null;
+let crowdStarted = false;
+let crowdMasterGain: GainNode | null = null;
+
+let rainStarted = false;
+let rainMasterGain: GainNode | null = null;
 
 /**
- * Gently starts or stops a low-volume, warm night-stadium crowd hum
- * whenever sound is enabled.
+ * Starts or smoothly fades out a layered, breathing night-stadium crowd murmur
+ * (deep stand rumble + animated vocal murmur with slow wave LFO).
  */
 export function setStadiumAmbience(enabled: boolean): void {
   if (typeof window === "undefined") return;
   if (!enabled) {
-    if (ambienceGain && sharedCtx) {
+    if (crowdMasterGain && sharedCtx) {
       try {
-        ambienceGain.gain.setTargetAtTime(0.0001, sharedCtx.currentTime, 0.12);
+        crowdMasterGain.gain.cancelScheduledValues(sharedCtx.currentTime);
+        crowdMasterGain.gain.setTargetAtTime(0.0001, sharedCtx.currentTime, 0.12);
       } catch {
         // Ignore fade errors
       }
@@ -344,31 +403,65 @@ export function setStadiumAmbience(enabled: boolean): void {
   if (!graph) return;
   const { ctx, bus } = graph;
 
-  const startLoop = () => {
+  const startOrFadeIn = () => {
     try {
-      if (!ambienceNode) {
-        const src = ctx.createBufferSource();
-        src.buffer = getWhiteNoiseBuffer(ctx);
-        src.loop = true;
+      if (!crowdStarted) {
+        const master = ctx.createGain();
+        master.gain.setValueAtTime(0.0001, ctx.currentTime);
+        master.gain.linearRampToValueAtTime(0.24, ctx.currentTime + 0.55);
+        master.connect(bus);
 
-        const filter = ctx.createBiquadFilter();
-        filter.type = "bandpass";
-        filter.frequency.setValueAtTime(340, ctx.currentTime);
-        filter.Q.setValueAtTime(1.1, ctx.currentTime);
+        // Layer 1: Warm deep stadium bowl rumble (~260 Hz)
+        const lowSrc = ctx.createBufferSource();
+        lowSrc.buffer = getPinkNoiseBuffer(ctx);
+        lowSrc.loop = true;
 
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-        gain.gain.linearRampToValueAtTime(0.045, ctx.currentTime + 0.6);
+        const lowFilter = ctx.createBiquadFilter();
+        lowFilter.type = "bandpass";
+        lowFilter.frequency.setValueAtTime(260, ctx.currentTime);
+        lowFilter.Q.setValueAtTime(0.9, ctx.currentTime);
 
-        src.connect(filter);
-        filter.connect(gain);
-        gain.connect(bus);
-        src.start();
+        const lowGain = ctx.createGain();
+        lowGain.gain.setValueAtTime(0.65, ctx.currentTime);
 
-        ambienceNode = src;
-        ambienceGain = gain;
-      } else if (ambienceGain) {
-        ambienceGain.gain.setTargetAtTime(0.045, ctx.currentTime, 0.25);
+        lowSrc.connect(lowFilter);
+        lowFilter.connect(lowGain);
+        lowGain.connect(master);
+
+        // Layer 2: Distant vocal crowd murmur (~760 Hz) with slow breathing wave LFO
+        const midSrc = ctx.createBufferSource();
+        midSrc.buffer = getPinkNoiseBuffer(ctx);
+        midSrc.loop = true;
+
+        const midFilter = ctx.createBiquadFilter();
+        midFilter.type = "bandpass";
+        midFilter.frequency.setValueAtTime(760, ctx.currentTime);
+        midFilter.Q.setValueAtTime(1.4, ctx.currentTime);
+
+        const midGain = ctx.createGain();
+        midGain.gain.setValueAtTime(0.45, ctx.currentTime);
+
+        const waveLfo = ctx.createOscillator();
+        waveLfo.type = "sine";
+        waveLfo.frequency.setValueAtTime(0.19, ctx.currentTime);
+        const waveFreqGain = ctx.createGain();
+        waveFreqGain.gain.setValueAtTime(190, ctx.currentTime);
+        waveLfo.connect(waveFreqGain);
+        waveFreqGain.connect(midFilter.frequency);
+
+        midSrc.connect(midFilter);
+        midFilter.connect(midGain);
+        midGain.connect(master);
+
+        lowSrc.start(0);
+        midSrc.start(0, 1.7); // Offset start so layers never phase-align
+        waveLfo.start(0);
+
+        crowdStarted = true;
+        crowdMasterGain = master;
+      } else if (crowdMasterGain) {
+        crowdMasterGain.gain.cancelScheduledValues(ctx.currentTime);
+        crowdMasterGain.gain.setTargetAtTime(0.24, ctx.currentTime, 0.2);
       }
     } catch {
       // Ignore browser autoplay blocks
@@ -376,9 +469,107 @@ export function setStadiumAmbience(enabled: boolean): void {
   };
 
   if (ctx.state === "running") {
-    startLoop();
+    startOrFadeIn();
   } else {
-    void ctx.resume().then(startLoop).catch(() => {});
+    void ctx.resume().then(startOrFadeIn).catch(() => {});
+  }
+}
+
+/**
+ * Starts or fades out a gentle Costa Rican night rain shower sound
+ * (steady rainfall on roof + soft high-frequency wet turf patter with breeze modulation).
+ */
+export function setRainAmbience(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  if (!enabled) {
+    if (rainMasterGain && sharedCtx) {
+      try {
+        rainMasterGain.gain.cancelScheduledValues(sharedCtx.currentTime);
+        rainMasterGain.gain.setTargetAtTime(0.0001, sharedCtx.currentTime, 0.14);
+      } catch {
+        // Ignore fade errors
+      }
+    }
+    return;
+  }
+
+  const graph = ensureGraph();
+  if (!graph) return;
+  const { ctx, bus } = graph;
+
+  const startOrFadeIn = () => {
+    try {
+      if (!rainStarted) {
+        const master = ctx.createGain();
+        master.gain.setValueAtTime(0.0001, ctx.currentTime);
+        master.gain.linearRampToValueAtTime(0.18, ctx.currentTime + 0.45);
+        master.connect(bus);
+
+        // Layer 1: Steady rain shower body (1400..3600 Hz bandpass with gentle breeze swell)
+        const bodySrc = ctx.createBufferSource();
+        bodySrc.buffer = getPinkNoiseBuffer(ctx);
+        bodySrc.loop = true;
+
+        const bodyFilter = ctx.createBiquadFilter();
+        bodyFilter.type = "bandpass";
+        bodyFilter.frequency.setValueAtTime(2100, ctx.currentTime);
+        bodyFilter.Q.setValueAtTime(0.55, ctx.currentTime);
+
+        const breezeLfo = ctx.createOscillator();
+        breezeLfo.type = "sine";
+        breezeLfo.frequency.setValueAtTime(0.14, ctx.currentTime);
+        const breezeDepth = ctx.createGain();
+        breezeDepth.gain.setValueAtTime(420, ctx.currentTime);
+        breezeLfo.connect(breezeDepth);
+        breezeDepth.connect(bodyFilter.frequency);
+
+        const bodyGain = ctx.createGain();
+        bodyGain.gain.setValueAtTime(0.75, ctx.currentTime);
+
+        bodySrc.connect(bodyFilter);
+        bodyFilter.connect(bodyGain);
+        bodyGain.connect(master);
+
+        // Layer 2: Crisp light raindrop patter on wet turf & roof (highpass > 3400 Hz)
+        const patterSrc = ctx.createBufferSource();
+        patterSrc.buffer = getWhiteNoiseBuffer(ctx);
+        patterSrc.loop = true;
+
+        const patterFilter = ctx.createBiquadFilter();
+        patterFilter.type = "highpass";
+        patterFilter.frequency.setValueAtTime(3400, ctx.currentTime);
+
+        const patterShelf = ctx.createBiquadFilter();
+        patterShelf.type = "lowpass";
+        patterShelf.frequency.setValueAtTime(7600, ctx.currentTime);
+
+        const patterGain = ctx.createGain();
+        patterGain.gain.setValueAtTime(0.22, ctx.currentTime);
+
+        patterSrc.connect(patterFilter);
+        patterFilter.connect(patterShelf);
+        patterShelf.connect(patterGain);
+        patterGain.connect(master);
+
+        bodySrc.start(0, 0.6);
+        patterSrc.start(0);
+        breezeLfo.start(0);
+
+        rainStarted = true;
+        rainMasterGain = master;
+      } else if (rainMasterGain) {
+        rainMasterGain.gain.cancelScheduledValues(ctx.currentTime);
+        rainMasterGain.gain.setTargetAtTime(0.18, ctx.currentTime, 0.2);
+      }
+    } catch {
+      // Ignore browser autoplay blocks
+    }
+  };
+
+  if (ctx.state === "running") {
+    startOrFadeIn();
+  } else {
+    void ctx.resume().then(startOrFadeIn).catch(() => {});
   }
 }
 

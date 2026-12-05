@@ -7,12 +7,12 @@ import {
   ExternalLink,
   Flame,
   Play,
-  Radio,
   RotateCcw,
   Shield,
   Sparkles,
   Swords,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
   Wallet,
@@ -41,6 +41,7 @@ import {
   playKickStrikeSound,
   playShotOutcomeSound,
   playWhistleSound,
+  setRainAmbience,
   setStadiumAmbience,
   triggerHaptic,
   unlockStadiumAudio,
@@ -311,10 +312,19 @@ export function App() {
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [notice, setNotice] = useState<UiNotice | null>(null);
 
+  const syncAmbienceRef = useRef<() => void>(() => {});
+  syncAmbienceRef.current = () => {
+    setStadiumAmbience(ambienceOn && !muted);
+    setRainAmbience(nightRain && !muted);
+  };
+
   useEffect(() => {
-    installGlobalAudioUnlock();
+    installGlobalAudioUnlock(() => {
+      syncAmbienceRef.current();
+    });
     return () => {
       setStadiumAmbience(false);
+      setRainAmbience(false);
       if (summaryTimerRef.current) {
         window.clearTimeout(summaryTimerRef.current);
       }
@@ -322,10 +332,14 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (muted || !ambienceOn) {
+    if (muted) {
       setStadiumAmbience(false);
+      setRainAmbience(false);
+    } else {
+      if (!ambienceOn) setStadiumAmbience(false);
+      if (!nightRain) setRainAmbience(false);
     }
-  }, [muted, ambienceOn]);
+  }, [muted, ambienceOn, nightRain]);
 
   const scheduleSummaryModal = useCallback((data: MatchSummaryData) => {
     if (summaryTimerRef.current) {
@@ -347,9 +361,11 @@ export function App() {
       }
       if (!next) {
         if (ambienceOn) setStadiumAmbience(true);
+        if (nightRain) setRainAmbience(true);
         playWhistleSound(false);
       } else {
         setStadiumAmbience(false);
+        setRainAmbience(false);
       }
       return next;
     });
@@ -370,6 +386,7 @@ export function App() {
   };
 
   const toggleNightRain = () => {
+    unlockStadiumAudio();
     setNightRain((prev) => {
       const next = !prev;
       try {
@@ -377,6 +394,7 @@ export function App() {
       } catch {
         // Ignore storage restrictions
       }
+      setRainAmbience(next && !muted);
       return next;
     });
   };
@@ -1300,7 +1318,11 @@ export function App() {
                   ? "Desactivar lluvia nocturna en el estadio"
                   : "Activar lluvia nocturna en el estadio"
               }
-              title={nightRain ? "Lluvia nocturna: ON" : "Lluvia nocturna: OFF"}
+              title={
+                nightRain
+                  ? "Lluvia nocturna (visual + audio): ON"
+                  : "Lluvia nocturna (visual + audio): OFF"
+              }
             >
               <CloudRain size={18} strokeWidth={2.2} aria-hidden="true" />
             </button>
@@ -1315,14 +1337,16 @@ export function App() {
               aria-pressed={ambienceOn && !muted}
               aria-label={
                 ambienceOn
-                  ? "Silenciar murmullo de grada"
-                  : "Activar murmullo de grada"
+                  ? "Silenciar sonido de la grada"
+                  : "Activar sonido de la grada"
               }
               title={
-                ambienceOn ? "Ambiente de grada: ON" : "Ambiente de grada: OFF"
+                ambienceOn
+                  ? "Sonido de la grada (murmullo de afición): ON"
+                  : "Sonido de la grada (murmullo de afición): OFF"
               }
             >
-              <Radio size={18} strokeWidth={2.2} aria-hidden="true" />
+              <Users size={18} strokeWidth={2.2} aria-hidden="true" />
             </button>
 
             <button
