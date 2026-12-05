@@ -33,7 +33,7 @@ jobs:
         run: pnpm build
       - name: Install Playwright Chromium runner
         working-directory: frontend
-        run: npm install --no-save @playwright/test@1.52.0 && npx playwright install --with-deps chromium
+        run: pnpm add -D @playwright/test@1.52.0 && pnpm exec playwright install --with-deps chromium
       - name: Run Playwright E2E test suite
         working-directory: frontend
-        run: npx playwright test
+        run: pnpm exec playwright test
