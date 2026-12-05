@@ -379,3 +379,31 @@ export function loadKeeperDuelSecret(
     return null;
   }
 }
+
+/**
+ * Encodes a Commit-Reveal secret into a portable backup code (`PCR5-<aims>-<powers>-<saltHex>`)
+ * so the shooter can still reveal from another browser or device if localStorage is cleared.
+ */
+export function encodeKeeperDuelBackupCode(
+  secret: Pick<StoredKeeperDuelSecret, "aims" | "powers" | "saltHex">
+): string {
+  const aimsStr = secret.aims.join("");
+  const powersStr = secret.powers.join("");
+  return `PCR5-${aimsStr}-${powersStr}-${secret.saltHex.toLowerCase()}`;
+}
+
+export function parseKeeperDuelBackupCode(code: string): {
+  aims: AimZone[];
+  powers: ShotPowerMode[];
+  saltHex: string;
+} | null {
+  const match = code
+    .trim()
+    .match(/^PCR5-([0-4]{5})-([01]{5})-([0-9a-fA-F]{32})$/);
+  if (!match) return null;
+  return {
+    aims: match[1].split("").map((c) => Number(c) as AimZone),
+    powers: match[2].split("").map((c) => Number(c) as ShotPowerMode),
+    saltHex: match[3].toLowerCase(),
+  };
+}

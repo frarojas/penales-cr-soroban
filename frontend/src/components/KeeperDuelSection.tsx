@@ -1,8 +1,10 @@
 import { useState } from "react";
 import {
   Check,
+  Clock,
   Eye,
   Hand,
+  KeyRound,
   Link2,
   Lock,
   Shield,
@@ -12,8 +14,10 @@ import {
 } from "lucide-react";
 import {
   AIM_ZONE_LABELS,
+  encodeKeeperDuelBackupCode,
   formatPlayerLabel,
   loadKeeperDuelSecret,
+  parseKeeperDuelBackupCode,
   shortenAddress,
   stroopsToXlm,
   type AimZone,
@@ -25,6 +29,7 @@ interface KeeperDuelSectionProps {
   walletAddress: string | null;
   openKeeperDuels: RawKeeperDuel[];
   activeKeeperDuel: RawKeeperDuel | null;
+  latestLedger: number | null;
   nicknameMap: Record<string, string>;
   isBusy: boolean;
   onCreateKeeperDuel: (
@@ -33,8 +38,16 @@ interface KeeperDuelSectionProps {
     stakeXlm: number
   ) => void;
   onAcceptKeeperDuel: (kduel: RawKeeperDuel, dives: AimZone[]) => void;
-  onRevealKeeperDuel: (kduelId: bigint) => void;
+  onRevealKeeperDuel: (
+    kduelId: bigint,
+    backupOverride?: {
+      aims: AimZone[];
+      powers: ShotPowerMode[];
+      saltHex: string;
+    }
+  ) => void;
   onCancelKeeperDuel: (kduelId: bigint) => void;
+  onClaimKeeperDuelTimeout: (kduelId: bigint) => void;
   onSelectKeeperDuel: (kduel: RawKeeperDuel | null) => void;
 }
 
@@ -54,12 +67,14 @@ export function KeeperDuelSection({
   walletAddress,
   openKeeperDuels,
   activeKeeperDuel,
+  latestLedger,
   nicknameMap,
   isBusy,
   onCreateKeeperDuel,
   onAcceptKeeperDuel,
   onRevealKeeperDuel,
   onCancelKeeperDuel,
+  onClaimKeeperDuelTimeout,
   onSelectKeeperDuel,
 }: KeeperDuelSectionProps) {
   const [aims, setAims] = useState<AimZone[]>([0, 3, 2, 1, 4]);
@@ -69,17 +84,53 @@ export function KeeperDuelSection({
   const [defendTarget, setDefendTarget] = useState<RawKeeperDuel | null>(null);
   const [dives, setDives] = useState<AimZone[]>([0, 2, 3, 1, 4]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedBackup, setCopiedBackup] = useState(false);
+  const [backupInput, setBackupInput] = useState("");
 
   const inspectedDuel = defendTarget ?? activeKeeperDuel;
   const savedSecret = inspectedDuel
     ? loadKeeperDuelSecret(inspectedDuel.kduel_id)
     : null;
+  const parsedBackup = backupInput.trim()
+    ? parseKeeperDuelBackupCode(backupInput)
+    : null;
+
+  const revealLedgersLeft =
+    inspectedDuel &&
+    inspectedDuel.status === 1 &&
+    latestLedger &&
+    inspectedDuel.reveal_deadline_ledger > 0
+      ? Math.max(0, inspectedDuel.reveal_deadline_ledger - latestLedger)
+      : null;
+  const revealHoursLeft =
+    revealLedgersLeft !== null ? (revealLedgersLeft * 5) / 3_600 : null;
+  const canClaimTimeout = Boolean(
+    inspectedDuel &&
+      inspectedDuel.status === 1 &&
+      walletAddress &&
+      inspectedDuel.keeper === walletAddress &&
+      latestLedger &&
+      latestLedger > inspectedDuel.reveal_deadline_ledger
+  );
 
   const handleCopyLink = async (id: bigint) => {
     try {
       await navigator.clipboard.writeText(buildKeeperDuelShareUrl(id));
       setCopiedId(String(id));
       window.setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
+  const handleCopyBackup = async () => {
+    if (!savedSecret) return;
+    try {
+      await navigator.clipboard.writeText(
+        encodeKeeperDuelBackupCode(savedSecret)
+      );
+      setCopiedBackup(true);
+      window.setTimeout(() => setCopiedBackup(false), 2200);
     } catch {
       // Ignore clipboard failures
     }
@@ -165,12 +216,13 @@ export function KeeperDuelSection({
           </p>
 
           {/* State 0: Waiting for human goalkeeper */}
-          {inspectedDuel.status === 0 && (
-            walletAddress === inspectedDuel.shooter ? (
+          {inspectedDuel.status === 0 &&
+            (walletAddress === inspectedDuel.shooter ? (
               <div className="kduel-action-row">
                 <button
                   type="button"
                   className="btn-concrete-action"
+                  style={{ marginTop: 0 }}
                   onClick={() => void handleCopyLink(inspectedDuel.kduel_id)}
                 >
                   {copiedId === String(inspectedDuel.kduel_id) ? (
@@ -184,6 +236,25 @@ export function KeeperDuelSection({
                       : "Copiar enlace ?kduel"}
                   </span>
                 </button>
+                {savedSecret && (
+                  <button
+                    type="button"
+                    className="btn-refresh-ttl"
+                    onClick={() => void handleCopyBackup()}
+                    title="Guardá este código si querés poder revelar desde otro navegador o dispositivo"
+                  >
+                    {copiedBackup ? (
+                      <Check size={15} strokeWidth={2.3} aria-hidden="true" />
+                    ) : (
+                      <KeyRound size={15} strokeWidth={2.2} aria-hidden="true" />
+                    )}
+                    <span>
+                      {copiedBackup
+                        ? "¡Código copiado!"
+                        : "Copiar respaldo SHA-256"}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-lobby-cancel"
@@ -244,39 +315,123 @@ export function KeeperDuelSection({
                   </button>
                 </div>
               </div>
-            )
-          )}
+            ))}
 
-          {/* State 1: Waiting for Shooter SHA-256 Reveal */}
+          {/* State 1: Waiting for Shooter SHA-256 Reveal (with backup-code import + 24h keeper timeout claim) */}
           {inspectedDuel.status === 1 && (
-            <div className="kduel-action-row">
+            <div className="kduel-reveal-zone">
               {walletAddress === inspectedDuel.shooter ? (
                 savedSecret ? (
-                  <button
-                    type="button"
-                    className="btn-lobby-accept"
-                    disabled={isBusy}
-                    onClick={() => onRevealKeeperDuel(inspectedDuel.kduel_id)}
-                  >
-                    <Eye size={16} strokeWidth={2.3} aria-hidden="true" />
-                    <span>
-                      Revelar mis 5 tiros (verificar SHA-256 y cobrar)
-                    </span>
-                  </button>
+                  <div className="kduel-action-row">
+                    <button
+                      type="button"
+                      className="btn-lobby-accept"
+                      disabled={isBusy}
+                      onClick={() => onRevealKeeperDuel(inspectedDuel.kduel_id)}
+                    >
+                      <Eye size={16} strokeWidth={2.3} aria-hidden="true" />
+                      <span>
+                        Revelar mis 5 tiros (verificar SHA-256 y cobrar)
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-refresh-ttl"
+                      onClick={() => void handleCopyBackup()}
+                    >
+                      {copiedBackup ? (
+                        <Check size={15} strokeWidth={2.3} aria-hidden="true" />
+                      ) : (
+                        <KeyRound
+                          size={15}
+                          strokeWidth={2.2}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>
+                        {copiedBackup
+                          ? "¡Código copiado!"
+                          : "Copiar respaldo SHA-256"}
+                      </span>
+                    </button>
+                  </div>
                 ) : (
-                  <p className="duel-lobby-row__meta">
-                    El secreto de este reto se guardó en el navegador donde lo
-                    creaste. Abrí este enlace desde ese navegador para revelar.
-                  </p>
+                  <div className="kduel-backup-import">
+                    <p className="duel-lobby-row__meta">
+                      ¿Creaste este reto desde otro dispositivo? Pegá tu código
+                      de respaldo (<code>PCR5-…</code>) para revelar en cadena:
+                    </p>
+                    <div className="nickname-form__row" style={{ marginTop: "8px" }}>
+                      <input
+                        type="text"
+                        className="nickname-form__input"
+                        placeholder="PCR5-03214-01001-…"
+                        aria-label="Código de respaldo SHA-256"
+                        value={backupInput}
+                        onChange={(e) => setBackupInput(e.target.value)}
+                        disabled={isBusy}
+                      />
+                      <button
+                        type="button"
+                        className="btn-lobby-accept"
+                        disabled={isBusy || !parsedBackup}
+                        onClick={() => {
+                          if (parsedBackup) {
+                            onRevealKeeperDuel(
+                              inspectedDuel.kduel_id,
+                              parsedBackup
+                            );
+                          }
+                        }}
+                      >
+                        <Eye size={15} strokeWidth={2.3} aria-hidden="true" />
+                        <span>Revelar</span>
+                      </button>
+                    </div>
+                  </div>
                 )
               ) : (
-                <p className="duel-lobby-row__meta">
-                  ¡Tus 5 vuelos quedaron grabados en Soroban! Esperando que{" "}
-                  <strong>
-                    {formatPlayerLabel(inspectedDuel.shooter, nicknameMap, 4, 4)}
-                  </strong>{" "}
-                  revele sus tiros (tiene 24h; si no revela, ganás por timeout).
-                </p>
+                <div className="kduel-action-row">
+                  <p className="duel-lobby-row__meta">
+                    ¡Tus 5 vuelos quedaron grabados en Soroban! Esperando que{" "}
+                    <strong>
+                      {formatPlayerLabel(
+                        inspectedDuel.shooter,
+                        nicknameMap,
+                        4,
+                        4
+                      )}
+                    </strong>{" "}
+                    revele sus tiros
+                    {revealHoursLeft !== null
+                      ? revealHoursLeft > 0
+                        ? ` (quedan ~${revealHoursLeft.toFixed(1)} h).`
+                        : " (¡plazo de 24 h vencido!)."
+                      : "."}
+                  </p>
+                  {walletAddress === inspectedDuel.keeper && (
+                    <button
+                      type="button"
+                      className="btn-lobby-accept"
+                      disabled={isBusy || !canClaimTimeout}
+                      onClick={() =>
+                        onClaimKeeperDuelTimeout(inspectedDuel.kduel_id)
+                      }
+                      title={
+                        canClaimTimeout
+                          ? "El pateador no reveló en 24h: cobrá la victoria y la apuesta"
+                          : "Se habilita automáticamente si el pateador no revela en 24h"
+                      }
+                    >
+                      <Clock size={15} strokeWidth={2.3} aria-hidden="true" />
+                      <span>
+                        {canClaimTimeout
+                          ? "Reclamar victoria por timeout"
+                          : "Timeout 24h en espera"}
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -367,7 +522,11 @@ export function KeeperDuelSection({
           </div>
 
           <div className="kduel-create-footer">
-            <div className="kduel-stake-group" role="group" aria-label="Apuesta del Reto Keylor">
+            <div
+              className="kduel-stake-group"
+              role="group"
+              aria-label="Apuesta del Reto Keylor"
+            >
               {[0, 1, 5].map((amt) => (
                 <button
                   key={amt}

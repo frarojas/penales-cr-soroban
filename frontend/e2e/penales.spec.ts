@@ -33,7 +33,7 @@ test.describe("Tanda de Penales CR v4.1 E2E", () => {
       page.getByRole("button", { name: /Cambiar a noche cerrada/i })
     ).toBeVisible();
 
-    // Verify below-the-fold Clubhouse sections (including Commit-Reveal Reto Keylor & Season Copa)
+    // Verify below-the-fold Clubhouse sections & compact Social Tabs
     await expect(
       page.getByRole("heading", { name: /Vitrina del Jugador/i })
     ).toBeVisible();
@@ -41,13 +41,18 @@ test.describe("Tanda de Penales CR v4.1 E2E", () => {
       page.getByRole("heading", { name: /Top 5/i })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: /Reto Keylor 1v1/i })
-    ).toBeVisible();
-    await expect(
       page.getByRole("heading", { name: /Lobby de Duelos 1v1 Abiertos/i })
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: /Actividad en Cadena/i })
+    ).toBeVisible();
+
+    // Switch Clubhouse tab to Commit-Reveal Reto Keylor 1v1
+    await page
+      .getByRole("tab", { name: /Reto Keylor 1v1 \(Commit-Reveal\)/i })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: /Reto Keylor 1v1/i })
     ).toBeVisible();
 
     expect(pageErrors).toEqual([]);

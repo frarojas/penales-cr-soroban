@@ -3011,8 +3011,71 @@ button:disabled {
   color: #14532d;
 }
 
-.clubhouse-keeper-duel {
+.clubhouse-social-tabs {
   margin-top: var(--spacing-lg);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: var(--radius-md);
+  background-color: var(--color-concrete-surface);
+  border: 2px solid var(--color-concrete-border);
+  flex-wrap: wrap;
+}
+
+.clubhouse-social-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: var(--color-ink-warm);
+  font-family: var(--font-condensed);
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  transition: background-color 0.18s var(--ease-expo-out),
+    color 0.18s var(--ease-expo-out);
+}
+
+.clubhouse-social-tab:hover {
+  color: var(--color-ink-strong);
+}
+
+.clubhouse-social-tab--active {
+  background-color: var(--color-stadium-navy);
+  color: #ffffff;
+  border-color: var(--color-stadium-navy);
+}
+
+.clubhouse-tab-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-concrete-border);
+  color: var(--color-ink-strong);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.clubhouse-social-tab--active .clubhouse-tab-badge {
+  background-color: var(--color-trophy-gold);
+  color: var(--color-stadium-navy);
+}
+
+.clubhouse-keeper-duel,
+.clubhouse-feed-grid {
+  margin-top: var(--spacing-sm);
+}
+
+.clubhouse-keeper-duel {
   background-color: var(--color-concrete-card);
   border: 2px solid var(--color-concrete-border);
   border-radius: var(--radius-lg);
@@ -3173,6 +3236,16 @@ button:disabled {
 }
 
 @media (max-width: 640px) {
+  .clubhouse-social-tabs {
+    display: grid;
+    grid-template-columns: 1fr;
+    width: 100%;
+  }
+
+  .clubhouse-social-tab {
+    justify-content: space-between;
+  }
+
   .clubhouse-keeper-duel {
     padding: 18px;
   }

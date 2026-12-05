@@ -41,10 +41,12 @@ export {
   bytesToHex,
   computeKeeperDuelCommitHash,
   countUnlockedBadges,
+  encodeKeeperDuelBackupCode,
   formatPlayerLabel,
   formatPosterFilename,
   hexToBytes,
   loadKeeperDuelSecret,
+  parseKeeperDuelBackupCode,
   resolveActivityHeadline,
   saveKeeperDuelSecret,
   shortenAddress,
@@ -533,6 +535,23 @@ export async function cancelKeeperDuelTx(
   const client = await getClient(shooter, signTransaction);
   const tx = await client.cancel_keeper_duel({
     shooter,
+    kduel_id: BigInt(kduelId),
+  });
+  const sent = await tx.signAndSend();
+  return {
+    kduel: unwrapContractResult<RawKeeperDuel>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
+export async function claimKeeperDuelTimeoutTx(
+  keeper: string,
+  kduelId: bigint | number,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ kduel: RawKeeperDuel; txHash: string }> {
+  const client = await getClient(keeper, signTransaction);
+  const tx = await client.claim_keeper_duel_timeout({
+    keeper,
     kduel_id: BigInt(kduelId),
   });
   const sent = await tx.signAndSend();

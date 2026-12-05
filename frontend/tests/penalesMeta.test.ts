@@ -5,9 +5,11 @@ import {
   buildNicknameMap,
   bytesToHex,
   computeKeeperDuelCommitHash,
+  encodeKeeperDuelBackupCode,
   formatPlayerLabel,
   formatPosterFilename,
   hexToBytes,
+  parseKeeperDuelBackupCode,
   resolveActivityHeadline,
   shortenAddress,
   type OnChainActivityItem,
@@ -104,4 +106,19 @@ test("buildKeeperDuelPreimage and computeKeeperDuelCommitHash produce exact 26-b
 
   assert.throws(() => buildKeeperDuelPreimage([0, 1], powers, salt));
   assert.throws(() => buildKeeperDuelPreimage(aims, powers, new Uint8Array(8)));
+});
+
+test("encodeKeeperDuelBackupCode and parseKeeperDuelBackupCode round-trip safely and reject malformed strings", () => {
+  const secret = {
+    aims: [0, 3, 2, 1, 4] as Array<0 | 1 | 2 | 3 | 4>,
+    powers: [0, 1, 0, 0, 1] as Array<0 | 1>,
+    saltHex: "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+  };
+  const code = encodeKeeperDuelBackupCode(secret);
+  assert.equal(code, "PCR5-03214-01001-0a1b2c3d4e5f60718293a4b5c6d7e8f9");
+  assert.deepEqual(parseKeeperDuelBackupCode(`  ${code.toUpperCase()}  `), secret);
+
+  assert.equal(parseKeeperDuelBackupCode("PCR5-03219-01001-0a1b2c3d4e5f60718293a4b5c6d7e8f9"), null);
+  assert.equal(parseKeeperDuelBackupCode("PCR5-03214-01002-0a1b2c3d4e5f60718293a4b5c6d7e8f9"), null);
+  assert.equal(parseKeeperDuelBackupCode("INVALID-CODE"), null);
 });

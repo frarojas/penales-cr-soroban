@@ -323,6 +323,9 @@ export function App() {
   const [urlKeeperDuelId, setUrlKeeperDuelId] = useState<bigint | null>(() =>
     readKeeperDuelIdFromUrl()
   );
+  const [clubhouseTab, setClubhouseTab] = useState<"lobby" | "keeper">(() =>
+    readKeeperDuelIdFromUrl() ? "keeper" : "lobby"
+  );
   const [season, setSeason] = useState<RawSeasonInfo | null>(null);
   const [hallOfFame, setHallOfFame] = useState<RawSeasonChampion[]>([]);
   const [activityItems, setActivityItems] = useState<OnChainActivityItem[]>([]);
@@ -1324,14 +1327,21 @@ export function App() {
     }
   };
 
-  const handleRevealKeeperDuel = async (kduelId: bigint) => {
+  const handleRevealKeeperDuel = async (
+    kduelId: bigint,
+    backupOverride?: {
+      aims: AimZone[];
+      powers: ShotPowerMode[];
+      saltHex: string;
+    }
+  ) => {
     unlockStadiumAudio();
     if (!wallet.address || busyOp) return;
-    const secret = loadKeeperDuelSecret(kduelId);
+    const secret = backupOverride ?? loadKeeperDuelSecret(kduelId);
     if (!secret) {
       setNotice({
         kind: "error",
-        text: "No encontramos el secreto local para revelar este Reto Keylor en este navegador.",
+        text: "No encontramos el secreto local para revelar este Reto Keylor. Pegá tu código de respaldo PCR5-… si lo creaste en otro navegador.",
       });
       return;
     }
@@ -1361,6 +1371,39 @@ export function App() {
           err instanceof Error
             ? err.message
             : "No se pudo revelar el Reto Keylor.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleClaimKeeperDuelTimeout = async (kduelId: bigint) => {
+    unlockStadiumAudio();
+    if (!wallet.address || busyOp) return;
+    setBusyOp("kduel-timeout");
+    setNotice(null);
+    try {
+      const contractMod = await loadContractMod();
+      const { kduel: resolved, txHash } =
+        await contractMod.claimKeeperDuelTimeoutTx(
+          wallet.address,
+          kduelId,
+          wallet.signTransaction
+        );
+      setActiveKeeperDuel(resolved);
+      await refreshAll(wallet.address, null, kduelId);
+      setNotice({
+        kind: "success",
+        text: `¡Victoria reclamada por timeout de 24 h en Reto Keylor #${String(kduelId)}!`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo reclamar el timeout del Reto Keylor.",
       });
     } finally {
       setBusyOp(null);
@@ -2142,30 +2185,75 @@ export function App() {
             onConnectWallet={() => void wallet.connect()}
           />
 
-          <KeeperDuelSection
-            walletAddress={wallet.address}
-            openKeeperDuels={openKeeperDuels}
-            activeKeeperDuel={activeKeeperDuel}
-            nicknameMap={nicknameMap}
-            isBusy={Boolean(busyOp)}
-            onCreateKeeperDuel={(a, p, s) => void handleCreateKeeperDuel(a, p, s)}
-            onAcceptKeeperDuel={(kd, d) => void handleAcceptKeeperDuel(kd, d)}
-            onRevealKeeperDuel={(id) => void handleRevealKeeperDuel(id)}
-            onCancelKeeperDuel={(id) => void handleCancelKeeperDuel(id)}
-            onSelectKeeperDuel={(kd) => setActiveKeeperDuel(kd)}
-          />
+          <div
+            className="clubhouse-social-tabs"
+            role="tablist"
+            aria-label="Secciones sociales del Clubhouse"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={clubhouseTab === "lobby"}
+              className={`clubhouse-social-tab${
+                clubhouseTab === "lobby" ? " clubhouse-social-tab--active" : ""
+              }`}
+              onClick={() => setClubhouseTab("lobby")}
+            >
+              <span>Lobby 1v1 &amp; Actividad en Cadena</span>
+              <span className="clubhouse-tab-badge">{openDuels.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={clubhouseTab === "keeper"}
+              className={`clubhouse-social-tab${
+                clubhouseTab === "keeper" ? " clubhouse-social-tab--active" : ""
+              }`}
+              onClick={() => setClubhouseTab("keeper")}
+            >
+              <span>Reto Keylor 1v1 (Commit-Reveal)</span>
+              <span className="clubhouse-tab-badge">
+                {openKeeperDuels.length}
+              </span>
+            </button>
+          </div>
 
-          <LiveClubhouseFeed
-            openDuels={openDuels}
-            activityItems={activityItems}
-            nicknameMap={nicknameMap}
-            walletAddress={wallet.address}
-            isBusy={Boolean(busyOp)}
-            isLoadingFeed={isLoadingFeed}
-            onAcceptDuel={handleJoinLobbyDuel}
-            onCancelDuel={(duelId) => void handleCancelDuel(duelId)}
-            onRefreshFeed={() => void refreshFeed()}
-          />
+          {clubhouseTab === "keeper" ? (
+            <KeeperDuelSection
+              walletAddress={wallet.address}
+              openKeeperDuels={openKeeperDuels}
+              activeKeeperDuel={activeKeeperDuel}
+              latestLedger={ttlSnapshot?.latestLedger ?? null}
+              nicknameMap={nicknameMap}
+              isBusy={Boolean(busyOp)}
+              onCreateKeeperDuel={(a, p, s) =>
+                void handleCreateKeeperDuel(a, p, s)
+              }
+              onAcceptKeeperDuel={(kd, d) =>
+                void handleAcceptKeeperDuel(kd, d)
+              }
+              onRevealKeeperDuel={(id, backup) =>
+                void handleRevealKeeperDuel(id, backup)
+              }
+              onCancelKeeperDuel={(id) => void handleCancelKeeperDuel(id)}
+              onClaimKeeperDuelTimeout={(id) =>
+                void handleClaimKeeperDuelTimeout(id)
+              }
+              onSelectKeeperDuel={(kd) => setActiveKeeperDuel(kd)}
+            />
+          ) : (
+            <LiveClubhouseFeed
+              openDuels={openDuels}
+              activityItems={activityItems}
+              nicknameMap={nicknameMap}
+              walletAddress={wallet.address}
+              isBusy={Boolean(busyOp)}
+              isLoadingFeed={isLoadingFeed}
+              onAcceptDuel={handleJoinLobbyDuel}
+              onCancelDuel={(duelId) => void handleCancelDuel(duelId)}
+              onRefreshFeed={() => void refreshFeed()}
+            />
+          )}
 
           <TtlMonitorPanel
             ttlSnapshot={ttlSnapshot}
