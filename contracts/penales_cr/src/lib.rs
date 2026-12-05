@@ -6,20 +6,24 @@ pub mod storage;
 pub mod ttl;
 pub mod types;
 
-use soroban_sdk::{contract, contractevent, contractimpl, token, Address, Env, Vec};
+use soroban_sdk::{contract, contractevent, contractimpl, token, Address, Env, String, Vec};
 
 use crate::engine::{compute_payout, evaluate_shot, pick_tactical_keeper_dive};
-use crate::leaderboard::sync_leaderboard;
+use crate::leaderboard::{sync_leaderboard, sync_leaderboard_profile};
 use crate::storage::{
-    bump_instance, next_duel_id, read_active_series, read_board, read_career, read_duel,
-    read_entry_fee, read_last_recap, read_stats, read_token, remove_active_series,
-    write_active_series, write_board, write_career, write_config, write_duel, write_last_recap,
-    write_stats,
+    add_open_duel_id, bump_instance, next_duel_id, read_active_series, read_board, read_career,
+    read_duel, read_entry_fee, read_last_recap, read_open_duel_ids, read_stats, read_token,
+    remove_active_series, remove_open_duel_id, write_active_series, write_board, write_career,
+    write_config, write_duel, write_last_recap, write_stats,
 };
-use crate::ttl::{KICKS_PER_SERIES, SERIES_SESSION_LEDGERS, SESSION_KEY_TTL_LEDGERS};
+use crate::ttl::{
+    KICKS_PER_SERIES, MAX_NICKNAME_LEN, SERIES_SESSION_LEDGERS, SESSION_KEY_TTL_LEDGERS,
+};
 use crate::types::{
     ActiveSeries, Aim, Difficulty, DuelMatch, DuelStatus, Error, GlobalStats, KickRecord,
     KickResult, LastRecap, LeaderboardEntry, PlayerCareer, SettleSummary, ShotOutcome, ShotPower,
+    BADGE_DUEL_CHAMP, BADGE_FIRST_WIN, BADGE_KEYLOR_SLAYER, BADGE_PANENKA_ICE, BADGE_PERFECT_FIVE,
+    BADGE_POT_WINNER,
 };
 
 #[contractevent]
@@ -28,6 +32,13 @@ pub struct PotSeeded {
     pub funder: Address,
     pub amount: i128,
     pub pot_total: i128,
+}
+
+#[contractevent]
+pub struct NicknameUpdated {
+    #[topic]
+    pub player: Address,
+    pub nickname: String,
 }
 
 #[contractevent]
@@ -124,14 +135,50 @@ fn ensure_no_blocking_series(env: &Env, player: &Address, now_seq: u32) -> Resul
     Ok(())
 }
 
-/// Internal settlement routine shared by auto-settle (on kick #5) and explicit `settle_series`.
+/// Computes newly unlocked achievement badge bits from a completed 5-kick shootout.
+fn compute_unlocked_badges(
+    series: &ActiveSeries,
+    won: bool,
+    perfect: bool,
+    pot_payout: i128,
+    won_duel: bool,
+) -> u32 {
+    let mut bits: u32 = 0;
+    if won {
+        bits |= BADGE_FIRST_WIN;
+    }
+    if perfect {
+        bits |= BADGE_PERFECT_FIVE;
+    }
+    if won && series.difficulty == Difficulty::Keylor as u32 {
+        bits |= BADGE_KEYLOR_SLAYER;
+    }
+    if pot_payout > 0 {
+        bits |= BADGE_POT_WINNER;
+    }
+    if won_duel {
+        bits |= BADGE_DUEL_CHAMP;
+    }
+    for k in series.kicks.iter() {
+        if k.aim == Aim::Center as u32
+            && k.power == ShotPower::Placed as u32
+            && k.outcome == ShotOutcome::Goal as u32
+        {
+            bits |= BADGE_PANENKA_ICE;
+            break;
+        }
+    }
+    bits
+}
+
+/// Internal settlement routine shared by inline auto-settle (0-XLM matches) and deterministic `settle_series`.
 fn finalize_series_internal(
     env: &Env,
     series: ActiveSeries,
 ) -> (SettleSummary, Option<DuelMatch>) {
     let player = series.player.clone();
     let mut stats = read_stats(env);
-    let mut payout = compute_payout(
+    let pot_payout = compute_payout(
         series.goals,
         series.with_pot,
         series.entry_paid,
@@ -142,13 +189,14 @@ fn finalize_series_internal(
     let now_seq = env.ledger().sequence();
 
     stats.total_series = stats.total_series.saturating_add(1);
-    stats.prize_pot = stats.prize_pot.saturating_sub(payout);
+    stats.prize_pot = stats.prize_pot.saturating_sub(pot_payout);
 
     remove_active_series(env, &player);
 
     // Handle 1v1 PvP Duel progression / instant resolution if this series belongs to a duel
     let mut updated_duel: Option<DuelMatch> = None;
     let mut duel_bonus_for_player: i128 = 0;
+    let mut player_won_duel = false;
 
     if series.duel_id > 0 {
         if let Some(mut duel) = read_duel(env, series.duel_id) {
@@ -158,6 +206,7 @@ fn finalize_series_internal(
                 duel.creator_kicks = series.kicks.clone();
                 duel.status = DuelStatus::WaitingChallenger as u32;
                 write_duel(env, &duel);
+                add_open_duel_id(env, duel.duel_id);
 
                 DuelReady {
                     duel_id: duel.duel_id,
@@ -177,6 +226,7 @@ fn finalize_series_internal(
                 duel.challenger_kicks = series.kicks.clone();
                 duel.status = DuelStatus::Completed as u32;
                 duel.resolved_ledger = now_seq;
+                remove_open_duel_id(env, duel.duel_id);
 
                 let total_pot = duel.stake.saturating_mul(2);
                 let token_addr = read_token(env);
@@ -197,16 +247,18 @@ fn finalize_series_internal(
                     if total_pot > 0 {
                         stats.duel_escrow = stats.duel_escrow.saturating_sub(total_pot);
                         token_client.transfer(&contract_addr, &duel.creator, &total_pot);
-                        // Credit creator's persistent career XLM winnings too
                         let mut creator_career = read_career(env, &duel.creator);
                         creator_career.total_xlm_won =
                             creator_career.total_xlm_won.saturating_add(total_pot);
+                        creator_career.badges |= BADGE_DUEL_CHAMP;
                         write_career(env, &creator_career);
+                        sync_leaderboard_profile(env, &creator_career);
                     }
                 } else if challenger_wins {
                     duel.winner = Some(player.clone());
                     duel.is_tie = false;
                     won = true;
+                    player_won_duel = true;
                     if total_pot > 0 {
                         stats.duel_escrow = stats.duel_escrow.saturating_sub(total_pot);
                         token_client.transfer(&contract_addr, &player, &total_pot);
@@ -245,16 +297,18 @@ fn finalize_series_internal(
     write_stats(env, &stats);
 
     // Solo Prize-Pot payout transfer
-    if payout > 0 {
+    if pot_payout > 0 {
         let token = read_token(env);
         token::Client::new(env, &token).transfer(
             &env.current_contract_address(),
             &player,
-            &payout,
+            &pot_payout,
         );
     }
 
-    payout = payout.saturating_add(duel_bonus_for_player);
+    let total_payout = pot_payout.saturating_add(duel_bonus_for_player);
+    let earned_badges =
+        compute_unlocked_badges(&series, won, perfect, pot_payout, player_won_duel);
 
     let recap = LastRecap {
         player: player.clone(),
@@ -264,7 +318,7 @@ fn finalize_series_internal(
         goals: series.goals,
         score: series.score,
         won,
-        payout,
+        payout: total_payout,
         settled_ledger: now_seq,
         kicks: series.kicks,
     };
@@ -282,7 +336,8 @@ fn finalize_series_internal(
     if perfect {
         career.perfect_fives = career.perfect_fives.saturating_add(1);
     }
-    career.total_xlm_won = career.total_xlm_won.saturating_add(payout);
+    career.total_xlm_won = career.total_xlm_won.saturating_add(total_payout);
+    career.badges |= earned_badges;
     career.last_played_ledger = now_seq;
     write_career(env, &career);
 
@@ -294,7 +349,7 @@ fn finalize_series_internal(
         difficulty: series.difficulty,
         won,
         perfect,
-        payout,
+        payout: total_payout,
         career,
     };
 
@@ -303,7 +358,7 @@ fn finalize_series_internal(
         goals: series.goals,
         score: series.score,
         difficulty: series.difficulty,
-        payout,
+        payout: total_payout,
     }
     .publish(env);
 
@@ -334,6 +389,29 @@ impl PenalesCrContract {
         write_stats(&env, &stats);
         write_board(&env, &Vec::new(&env));
         bump_instance(&env);
+    }
+
+    /// Sets or updates a player's short Costa Rican alias (2..=16 bytes) stored in `Persistent::Career`.
+    pub fn set_nickname(
+        env: Env,
+        player: Address,
+        nickname: String,
+    ) -> Result<PlayerCareer, Error> {
+        player.require_auth();
+        bump_instance(&env);
+
+        let len = nickname.len();
+        if len < 2 || len > MAX_NICKNAME_LEN {
+            return Err(Error::InvalidNickname);
+        }
+
+        let mut career = read_career(&env, &player);
+        career.nickname = nickname.clone();
+        write_career(&env, &career);
+        sync_leaderboard_profile(&env, &career);
+
+        NicknameUpdated { player, nickname }.publish(&env);
+        Ok(career)
     }
 
     /// Adds XLM to the community prize pot so winners earn bonus rewards.
@@ -367,9 +445,6 @@ impl PenalesCrContract {
     }
 
     /// Starts a new solo 5-kick penalty shootout stored in `temporary()` storage.
-    /// The player signs once to open the match, choose difficulty (`0=Mejenga`, `1=Keylor 1.5x`),
-    /// pay the optional XLM pot entry, and delegate popup-free kicks to an ephemeral `session_key`
-    /// with explicit ledger expiration (`session_expires_ledger`).
     pub fn start_series(
         env: Env,
         player: Address,
@@ -433,9 +508,6 @@ impl PenalesCrContract {
     }
 
     /// Creates an asynchronous 1v1 PvP duel stored in `temporary()` storage (~48h TTL).
-    /// Creator signs ONCE to escrow optional `stake` XLM and immediately opens their 5-kick
-    /// shootout using their ephemeral `session_key`. Once creator finishes kick #5, the duel
-    /// becomes shareable via `?duel=<duel_id>`.
     pub fn create_duel(
         env: Env,
         creator: Address,
@@ -527,8 +599,7 @@ impl PenalesCrContract {
         Ok(duel)
     }
 
-    /// Accepts an open 1v1 PvP duel (`status == WaitingChallenger`), matching the creator's
-    /// XLM stake and opening the challenger's 5-kick shootout at the same difficulty.
+    /// Accepts an open 1v1 PvP duel (`status == WaitingChallenger`).
     pub fn accept_duel(
         env: Env,
         challenger: Address,
@@ -564,6 +635,7 @@ impl PenalesCrContract {
         duel.challenger = Some(challenger.clone());
         duel.status = DuelStatus::ChallengerPlaying as u32;
         write_duel(&env, &duel);
+        remove_open_duel_id(&env, duel_id);
 
         let expires = now_seq.saturating_add(SESSION_KEY_TTL_LEDGERS);
         let series = ActiveSeries {
@@ -633,6 +705,7 @@ impl PenalesCrContract {
         duel.status = DuelStatus::Cancelled as u32;
         duel.resolved_ledger = env.ledger().sequence();
         write_duel(&env, &duel);
+        remove_open_duel_id(&env, duel_id);
 
         DuelCancelled {
             duel_id,
@@ -645,8 +718,6 @@ impl PenalesCrContract {
     }
 
     /// Voluntarily discards an open shootout from `temporary()` storage.
-    /// Always requires sovereign `player` authorization (works even after `session_key` expiry).
-    /// Cleanly unwinds duel escrow if forfeiting an active 1v1 duel so funds are never locked.
     pub fn forfeit_series(env: Env, player: Address) -> Result<(), Error> {
         player.require_auth();
         bump_instance(&env);
@@ -670,6 +741,7 @@ impl PenalesCrContract {
                     duel.status = DuelStatus::Cancelled as u32;
                     duel.resolved_ledger = env.ledger().sequence();
                     write_duel(&env, &duel);
+                    remove_open_duel_id(&env, duel.duel_id);
 
                     DuelCancelled {
                         duel_id: duel.duel_id,
@@ -692,6 +764,7 @@ impl PenalesCrContract {
                     duel.status = DuelStatus::Completed as u32;
                     duel.resolved_ledger = env.ledger().sequence();
                     write_duel(&env, &duel);
+                    remove_open_duel_id(&env, duel.duel_id);
 
                     DuelResolved {
                         duel_id: duel.duel_id,
@@ -714,10 +787,7 @@ impl PenalesCrContract {
         Ok(())
     }
 
-    /// Takes one penalty kick (`aim`: 0=Left, 1=Center, 2=Right; `power`: 0=Placed, 1=Power).
-    /// - Authorized by `series.session_key` and gated by explicit `session_expires_ledger`.
-    /// - Uses tactical adaptive goalkeeper reads based on prior kicks and selected difficulty.
-    /// - **Auto-settles on kick #5** in the exact same transaction (zero extra clicks!).
+    /// Takes one 5-zone penalty kick (`aim`: 0..=4; `power`: 0=Placed, 1=Power).
     pub fn kick(env: Env, player: Address, aim: u32, power: u32) -> Result<KickResult, Error> {
         let mut series = read_active_series(&env, &player).ok_or(Error::NoActiveSeries)?;
         series.session_key.require_auth();
@@ -737,7 +807,7 @@ impl PenalesCrContract {
         }
 
         let read_roll_pct = env.prng().gen_range::<u64>(1..=100) as u32;
-        let fallback_zone = env.prng().gen_range::<u64>(0..=2) as u32;
+        let fallback_zone = env.prng().gen_range::<u64>(0..=4) as u32;
         let keeper_dive = pick_tactical_keeper_dive(
             &series.kicks,
             difficulty,
@@ -781,12 +851,6 @@ impl PenalesCrContract {
         }
         write_stats(&env, &stats);
 
-        // Determine whether settlement can execute a PRNG-conditional XLM transfer.
-        // For Free solo matches and 0-XLM friendly duels, settlement has a 100% deterministic
-        // footprint so kick #5 auto-settles inline in 1 tx.
-        // For XLM Prize-Pot and staked 1v1 Duels, kick #5 finalizes the 5th kick on-chain
-        // (eliminating PRNG-vs-footprint mismatches on simulateTransaction) and the frontend
-        // silently chains `settle_series()` with the same ephemeral `session_key` (0 clicks, 0 popups).
         let is_fifth_kick = series.kicks_taken >= KICKS_PER_SERIES;
         let has_conditional_xlm =
             series.with_pot || (series.duel_id > 0 && series.entry_paid > 0);
@@ -832,7 +896,7 @@ impl PenalesCrContract {
         }
     }
 
-    /// Explicit fallback settlement method if a 5-kick series is ever left unsettled.
+    /// Deterministic settlement for completed 5-kick XLM Prize-Pot & staked 1v1 Duel matches.
     pub fn settle_series(env: Env, player: Address) -> Result<SettleSummary, Error> {
         let series = read_active_series(&env, &player).ok_or(Error::NoActiveSeries)?;
         series.session_key.require_auth();
@@ -871,6 +935,20 @@ impl PenalesCrContract {
 
     pub fn get_duel(env: Env, duel_id: u64) -> Option<DuelMatch> {
         read_duel(&env, duel_id)
+    }
+
+    /// Returns up to 5 currently open (`WaitingChallenger`) 1v1 PvP duels for the live lobby.
+    pub fn get_open_duels(env: Env) -> Vec<DuelMatch> {
+        let ids = read_open_duel_ids(&env);
+        let mut live = Vec::new(&env);
+        for id in ids.iter() {
+            if let Some(duel) = read_duel(&env, id) {
+                if duel.status == DuelStatus::WaitingChallenger as u32 {
+                    live.push_back(duel);
+                }
+            }
+        }
+        live
     }
 }
 

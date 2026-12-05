@@ -2,7 +2,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { contract } from "@stellar/stellar-sdk";
 
 export const CONTRACT_ID =
-  "CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU";
+  "CBISUZG36NJ6NHC3GNWOS3H2FACFGBHYOWOA3XRANN4YDEAPP5OGZTWE";
 export const NATIVE_XLM_SAC_ID =
   "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 export const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
@@ -19,9 +19,36 @@ export const STELLAR_LAB_URL = `https://lab.stellar.org/r/testnet/contract/${CON
 export const READ_ONLY_SOURCE =
   "GCJLYYUL76PUNEYTUMAQHDUHZQEVGUDODZVDE2H6ZFN3KWH4OCUQ5UKS";
 
-export type AimZone = 0 | 1 | 2; // 0 = Izquierda, 1 = Centro (Panenka), 2 = Derecha
+/**
+ * 5 real target zones on the goalmouth:
+ * 0 = Ángulo Izq, 1 = Raso Izq, 2 = Panenka (Centro), 3 = Ángulo Der, 4 = Raso Der
+ */
+export type AimZone = 0 | 1 | 2 | 3 | 4;
 export type ShotPowerMode = 0 | 1; // 0 = Colocado, 1 = Fierrazo
 export type DifficultyMode = 0 | 1; // 0 = Mejenga, 1 = Modo Keylor (1.5x pts)
+
+export interface BadgeMeta {
+  bit: number;
+  label: string;
+  desc: string;
+}
+
+export const BADGE_CATALOG: BadgeMeta[] = [
+  { bit: 1 << 0, label: "Debut Ganador", desc: "Ganar una tanda con 3+ goles" },
+  { bit: 1 << 1, label: "Invicto 5/5", desc: "Meter los 5 penales sin fallar" },
+  { bit: 1 << 2, label: "Matagigantes", desc: "Ganarle una tanda a Modo Keylor" },
+  { bit: 1 << 3, label: "Sangre Fría", desc: "Anotar un gol Panenka al centro" },
+  { bit: 1 << 4, label: "Rey del 1v1", desc: "Ganar un Duelo 1v1 on-chain" },
+  { bit: 1 << 5, label: "Cazador de Pozo", desc: "Cobrar premio XLM del pozo" },
+];
+
+export function countUnlockedBadges(bitmask: number): number {
+  let count = 0;
+  for (const b of BADGE_CATALOG) {
+    if ((bitmask & b.bit) !== 0) count += 1;
+  }
+  return count;
+}
 
 export interface RawKickRecord {
   kick_number: number;
@@ -63,6 +90,8 @@ export interface RawLastRecap {
 
 export interface RawPlayerCareer {
   player: string;
+  nickname: string;
+  badges: number;
   series_played: number;
   series_won: number;
   total_goals: number;
@@ -74,6 +103,8 @@ export interface RawPlayerCareer {
 
 export interface RawLeaderboardEntry {
   player: string;
+  nickname: string;
+  badges: number;
   best_score: number;
   total_goals: number;
   series_won: number;
@@ -107,7 +138,7 @@ export interface RawDuelMatch {
   challenger?: string;
   stake: bigint;
   difficulty: number;
-  status: number; // 0=CreatorPlaying, 1=WaitingChallenger, 2=ChallengerPlaying, 3=Completed, 4=Cancelled
+  status: number;
   creator_goals: number;
   creator_score: number;
   creator_kicks: RawKickRecord[];
@@ -133,6 +164,10 @@ export interface RawKickResult {
 }
 
 interface PenalesContractMethods {
+  set_nickname: (
+    args: { player: string; nickname: string },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawPlayerCareer>>;
   seed_pot: (
     args: { funder: string; amount: bigint },
     options?: contract.MethodOptions
@@ -201,6 +236,9 @@ interface PenalesContractMethods {
     args: { duel_id: bigint },
     options?: contract.MethodOptions
   ) => Promise<contract.AssembledTransaction<RawDuelMatch | undefined>>;
+  get_open_duels: (
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawDuelMatch[]>>;
 }
 
 export function stroopsToXlm(stroops: bigint | number): number {
@@ -224,16 +262,17 @@ const CONTRACT_ERROR_MESSAGES: Record<number, string> = {
   2: "No hay ninguna tanda activa abierta para tu cuenta.",
   3: "Ya completaste los 5 tiros de esta tanda.",
   4: "Todavía faltan penales por patear antes de liquidar la tanda.",
-  5: "Elegí un ángulo válido (Izquierda, Panenka o Derecha).",
+  5: "Elegí una de las 5 zonas válidas del arco.",
   6: "Elegí un estilo de disparo válido (Colocado o Fierrazo).",
   7: "El monto en XLM no es válido.",
   8: "Elegí una dificultad válida (Mejenga o Modo Keylor).",
-  9: "La llave efímera de esta tanda expiró por ledger. Tocá 'Abandonar tanda' para abrir una nueva.",
+  9: "La llave efímera de esta tanda expiró por ledger. Tocá 'Abandonar' para abrir una nueva.",
   10: "No encontramos ese Duelo 1v1 en Testnet (puede haber expirado su TTL de 48h).",
   11: "Este Duelo 1v1 ya no está abierto para nuevos retadores.",
   12: "No podés aceptar tu propio Duelo 1v1. Compartí el enlace con otro jugador.",
   13: "Este duelo ya no puede cancelarse porque un retador ya lo aceptó o terminó.",
   14: "Solo el creador del duelo puede realizar esta acción.",
+  15: "El apodo debe tener entre 2 y 16 caracteres.",
 };
 
 function mapContractError(errVal: unknown): Error {
@@ -279,7 +318,7 @@ function unwrapContractResult<T>(res: unknown): T {
 // =========================================================
 
 function sessionStorageKey(player: string): string {
-  return `penales_cr_session_v3_${player}`;
+  return `penales_cr_session_v4_${player}`;
 }
 
 export function getStoredSessionKeypair(
@@ -344,13 +383,16 @@ async function getClient(
 
 export async function fetchArenaOverview() {
   const client = await getClient();
-  const [globalTx, boardTx] = await Promise.all([
+  const [globalTx, boardTx, openDuelsTx] = await Promise.all([
     client.get_global_state(),
     client.get_leaderboard(),
+    client.get_open_duels(),
   ]);
   const global = unwrapContractResult<RawGlobalStats>(globalTx.result);
   const leaderboard =
     unwrapContractResult<RawLeaderboardEntry[]>(boardTx.result) ?? [];
+  const openDuels =
+    unwrapContractResult<RawDuelMatch[]>(openDuelsTx.result) ?? [];
   return {
     totalSeries: Number(global.total_series),
     totalKicks: Number(global.total_kicks),
@@ -359,8 +401,11 @@ export async function fetchArenaOverview() {
     prizePotXlm: stroopsToXlm(global.prize_pot),
     duelEscrowXlm: stroopsToXlm(global.duel_escrow),
     entryFeeXlm: stroopsToXlm(global.entry_fee),
+    openDuels,
     leaderboard: leaderboard.map((item) => ({
       player: item.player,
+      nickname: item.nickname || "",
+      badges: Number(item.badges ?? 0),
       bestScore: Number(item.best_score),
       totalGoals: Number(item.total_goals),
       seriesWon: Number(item.series_won),
@@ -399,6 +444,24 @@ export async function fetchDuel(
   const tx = await client.get_duel({ duel_id: BigInt(duelId) });
   const duel = unwrapContractResult<RawDuelMatch | undefined>(tx.result);
   return duel ?? null;
+}
+
+export async function setNicknameTx(
+  player: string,
+  nickname: string,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ career: RawPlayerCareer; txHash: string }> {
+  const cleaned = nickname.trim();
+  if (cleaned.length < 2 || cleaned.length > 16) {
+    throw new Error("El apodo debe tener entre 2 y 16 caracteres.");
+  }
+  const client = await getClient(player, signTransaction);
+  const tx = await client.set_nickname({ player, nickname: cleaned });
+  const sent = await tx.signAndSend();
+  return {
+    career: unwrapContractResult<RawPlayerCareer>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
 }
 
 export async function startSeriesTx(
@@ -492,10 +555,6 @@ export async function kickPenaltyTx(
   const result = unwrapContractResult<RawKickResult>(sent.result);
   let txHash = sent.sendTransactionResponse?.hash ?? "";
 
-  // On kick #5 for XLM Prize-Pot or Staked 1v1 Duels, the contract intentionally
-  // separates the PRNG kick from the XLM payout to guarantee a 100% deterministic
-  // Soroban footprint. Chain `settle_series()` silently with the same ephemeral
-  // `session_key` (zero extra clicks, zero wallet popups!).
   if (result.record.kick_number >= 5 && !result.auto_settled) {
     const settleTx = await client.settle_series({ player });
     const settleSent = await settleTx.signAndSend();

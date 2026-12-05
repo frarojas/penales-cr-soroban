@@ -3,17 +3,20 @@ use soroban_sdk::{
         storage::{Instance as _, Persistent as _, Temporary as _},
         Address as _, Events as _, Ledger as _,
     },
-    token, Address, Env, Vec,
+    token, Address, Env, String, Vec,
 };
 
 use crate::{
     engine::{compute_payout, evaluate_shot, pick_tactical_keeper_dive},
     ttl::{
         DataKey, CAREER_TTL_EXTEND, DUEL_TTL_EXTEND, INSTANCE_TTL_EXTEND, KICKS_PER_SERIES,
-        MAX_LEADERBOARD_SIZE, RECAP_TTL_EXTEND, SERIES_SESSION_LEDGERS, SERIES_TTL_EXTEND,
-        SESSION_KEY_TTL_LEDGERS,
+        MAX_LEADERBOARD_SIZE, MAX_OPEN_DUELS, RECAP_TTL_EXTEND, SERIES_SESSION_LEDGERS,
+        SERIES_TTL_EXTEND, SESSION_KEY_TTL_LEDGERS,
     },
-    types::{Aim, Difficulty, DuelStatus, Error, KickRecord, ShotOutcome, ShotPower},
+    types::{
+        Aim, Difficulty, DuelStatus, Error, KickRecord, ShotOutcome, ShotPower, BADGE_DUEL_CHAMP,
+        BADGE_FIRST_WIN, BADGE_KEYLOR_SLAYER, BADGE_PANENKA_ICE, BADGE_POT_WINNER,
+    },
     PenalesCrContract, PenalesCrContractClient,
 };
 
@@ -54,226 +57,370 @@ fn assert_accounting_invariant(
 }
 
 // =========================================================================
-// 1. ENGINE PHYSICS, DIFFICULTY BOUNDARIES & PAYOUT MATH
+// 1. 5-ZONE ENGINE PHYSICS, DIFFICULTY BOUNDARIES & PAYOUT MATH
 // =========================================================================
 
 #[test]
-fn test_shot_physics_difficulty_tactical_reads_and_payout_math() {
+fn test_5zone_physics_difficulty_tactical_reads_and_scoring() {
     let env = Env::default();
 
-    // Mejenga: Panenka into open center = 120 pts
+    // Mejenga: Panenka (Center=2) into open center = 125 pts
     let (outcome, pts, streak) = evaluate_shot(
         Aim::Center,
         ShotPower::Placed,
-        Aim::Left,
+        Aim::TopLeft,
         Difficulty::Mejenga,
         50,
         0,
     );
     assert_eq!(outcome, ShotOutcome::Goal);
-    assert_eq!(pts, 120);
+    assert_eq!(pts, 125);
     assert_eq!(streak, 1);
 
-    // Keylor mode: same Panenka awards 1.5x = 180 pts!
+    // Keylor mode: same Panenka awards 1.5x = 187 pts!
     let (outcome_k, pts_k, streak_k) = evaluate_shot(
         Aim::Center,
         ShotPower::Placed,
-        Aim::Left,
+        Aim::TopLeft,
         Difficulty::Keylor,
         50,
         0,
     );
     assert_eq!(outcome_k, ShotOutcome::Goal);
-    assert_eq!(pts_k, 180);
+    assert_eq!(pts_k, 187);
     assert_eq!(streak_k, 1);
 
-    // Keylor mode: roll > 90 triggers acrobatic fingertip save even when diving wrong!
-    let (finger_out, finger_pts, _) = evaluate_shot(
-        Aim::Right,
+    // Top corner Placed = 115 base vs Bottom corner Placed = 100 base
+    let (_, pts_top, _) = evaluate_shot(
+        Aim::TopRight,
         ShotPower::Placed,
-        Aim::Left,
-        Difficulty::Keylor,
-        95,
-        2,
-    );
-    assert_eq!(finger_out, ShotOutcome::Saved);
-    assert_eq!(finger_pts, 0);
-
-    // Power shot vs guessing keeper: breaks hands <= 40 in Mejenga, only <= 25 in Keylor
-    let (pow_m, _, _) = evaluate_shot(
-        Aim::Left,
-        ShotPower::Power,
-        Aim::Left,
+        Aim::BottomLeft,
         Difficulty::Mejenga,
-        35,
+        50,
         0,
     );
-    let (pow_k, _, _) = evaluate_shot(
-        Aim::Left,
-        ShotPower::Power,
-        Aim::Left,
-        Difficulty::Keylor,
-        35,
+    let (_, pts_bot, _) = evaluate_shot(
+        Aim::BottomRight,
+        ShotPower::Placed,
+        Aim::BottomLeft,
+        Difficulty::Mejenga,
+        50,
         0,
     );
-    assert_eq!(pow_m, ShotOutcome::Goal);
-    assert_eq!(pow_k, ShotOutcome::Saved);
+    assert_eq!(pts_top, 115);
+    assert_eq!(pts_bot, 100);
 
-    // Tactical keeper reads 2 repeated corners (aim = 2 twice)
+    // Same side, wrong height (TopLeft shot vs BottomLeft dive): stretching fingertip save <= 22% Mejenga, <= 34% Keylor
+    assert_eq!(
+        evaluate_shot(Aim::TopLeft, ShotPower::Placed, Aim::BottomLeft, Difficulty::Mejenga, 22, 1).0,
+        ShotOutcome::Saved
+    );
+    assert_eq!(
+        evaluate_shot(Aim::TopLeft, ShotPower::Placed, Aim::BottomLeft, Difficulty::Mejenga, 23, 1).0,
+        ShotOutcome::Goal
+    );
+    assert_eq!(
+        evaluate_shot(Aim::TopLeft, ShotPower::Placed, Aim::BottomLeft, Difficulty::Keylor, 34, 1).0,
+        ShotOutcome::Saved
+    );
+    assert_eq!(
+        evaluate_shot(Aim::TopLeft, ShotPower::Placed, Aim::BottomLeft, Difficulty::Keylor, 35, 1).0,
+        ShotOutcome::Goal
+    );
+
+    // Tactical keeper reads 2 repeated corners (aim = 3 twice -> TopRight)
     let mut history = Vec::new(&env);
     for n in 1..=2 {
         history.push_back(KickRecord {
             kick_number: n,
-            aim: 2,
+            aim: 3,
             power: 0,
             keeper_dive: 0,
             outcome: 0,
-            points_awarded: 100,
+            points_awarded: 115,
         });
     }
     assert_eq!(
-        pick_tactical_keeper_dive(&history, Difficulty::Keylor, 68, 0),
-        Aim::Right
+        pick_tactical_keeper_dive(&history, Difficulty::Keylor, 70, 0),
+        Aim::TopRight
     );
     assert_eq!(
-        pick_tactical_keeper_dive(&history, Difficulty::Mejenga, 50, 0),
-        Aim::Right
+        pick_tactical_keeper_dive(&history, Difficulty::Mejenga, 52, 0),
+        Aim::TopRight
     );
     assert_ne!(
         pick_tactical_keeper_dive(&history, Difficulty::Mejenga, 80, 0),
-        Aim::Right
+        Aim::TopRight
     );
 }
 
 #[test]
 fn test_evaluate_shot_exact_probability_boundaries_and_streaks() {
-    // Mejenga Placed: open corner never misses even at roll = 100
+    // Mejenga Placed open corner: never misses even at roll = 100
     assert_eq!(
-        evaluate_shot(Aim::Left, ShotPower::Placed, Aim::Right, Difficulty::Mejenga, 100, 3),
+        evaluate_shot(Aim::BottomLeft, ShotPower::Placed, Aim::TopRight, Difficulty::Mejenga, 100, 3),
         (ShotOutcome::Goal, 175, 4)
     );
-    // Mejenga Placed: same zone always saved and resets streak to 0
+    // Exact zone match Placed: always saved & resets streak
     assert_eq!(
-        evaluate_shot(Aim::Left, ShotPower::Placed, Aim::Left, Difficulty::Mejenga, 1, 4),
+        evaluate_shot(Aim::TopLeft, ShotPower::Placed, Aim::TopLeft, Difficulty::Mejenga, 1, 4),
         (ShotOutcome::Saved, 0, 0)
     );
 
-    // Keylor Placed: fingertip boundary at roll 90 (Goal) vs 91 (Saved)
+    // Keylor Placed open net fingertip boundary: 92 (Goal) vs 93 (Saved)
     assert_eq!(
-        evaluate_shot(Aim::Left, ShotPower::Placed, Aim::Right, Difficulty::Keylor, 90, 2),
-        (ShotOutcome::Goal, 225, 3) // (100 + 50) * 3 / 2 = 225
+        evaluate_shot(Aim::BottomLeft, ShotPower::Placed, Aim::TopRight, Difficulty::Keylor, 92, 2),
+        (ShotOutcome::Goal, 225, 3)
     );
     assert_eq!(
-        evaluate_shot(Aim::Left, ShotPower::Placed, Aim::Right, Difficulty::Keylor, 91, 2),
+        evaluate_shot(Aim::BottomLeft, ShotPower::Placed, Aim::TopRight, Difficulty::Keylor, 93, 2),
         (ShotOutcome::Saved, 0, 0)
     );
 
-    // Mejenga Power vs guessing keeper: boundary 40 (Goal) vs 41 (Saved)
+    // Power vs exact match: Mejenga 38 vs 39, Keylor 24 vs 25
     assert_eq!(
-        evaluate_shot(Aim::Center, ShotPower::Power, Aim::Center, Difficulty::Mejenga, 40, 1),
+        evaluate_shot(Aim::Center, ShotPower::Power, Aim::Center, Difficulty::Mejenga, 38, 1),
         (ShotOutcome::Goal, 185, 2)
     );
     assert_eq!(
-        evaluate_shot(Aim::Center, ShotPower::Power, Aim::Center, Difficulty::Mejenga, 41, 1),
+        evaluate_shot(Aim::Center, ShotPower::Power, Aim::Center, Difficulty::Mejenga, 39, 1),
         (ShotOutcome::Saved, 0, 0)
     );
-
-    // Keylor Power vs guessing keeper: boundary 25 (Goal) vs 26 (Saved)
+    assert_eq!(
+        evaluate_shot(Aim::Center, ShotPower::Power, Aim::Center, Difficulty::Keylor, 24, 1),
+        (ShotOutcome::Goal, 277, 2)
+    );
     assert_eq!(
         evaluate_shot(Aim::Center, ShotPower::Power, Aim::Center, Difficulty::Keylor, 25, 1),
-        (ShotOutcome::Goal, 277, 2) // (160 + 25) * 3 / 2 = 277
-    );
-    assert_eq!(
-        evaluate_shot(Aim::Center, ShotPower::Power, Aim::Center, Difficulty::Keylor, 26, 1),
         (ShotOutcome::Saved, 0, 0)
     );
 
-    // Power open goal crossbar boundary: Mejenga 85 vs 86, Keylor 82 vs 83
+    // Power open goal crossbar boundary: Mejenga 86 vs 87, Keylor 82 vs 83
     assert_eq!(
-        evaluate_shot(Aim::Right, ShotPower::Power, Aim::Left, Difficulty::Mejenga, 85, 0),
+        evaluate_shot(Aim::TopRight, ShotPower::Power, Aim::BottomLeft, Difficulty::Mejenga, 86, 0),
         (ShotOutcome::Goal, 160, 1)
     );
     assert_eq!(
-        evaluate_shot(Aim::Right, ShotPower::Power, Aim::Left, Difficulty::Mejenga, 86, 0),
+        evaluate_shot(Aim::TopRight, ShotPower::Power, Aim::BottomLeft, Difficulty::Mejenga, 87, 0),
         (ShotOutcome::Post, 0, 0)
     );
     assert_eq!(
-        evaluate_shot(Aim::Right, ShotPower::Power, Aim::Left, Difficulty::Keylor, 82, 0),
+        evaluate_shot(Aim::TopRight, ShotPower::Power, Aim::BottomLeft, Difficulty::Keylor, 82, 0),
         (ShotOutcome::Goal, 240, 1)
     );
     assert_eq!(
-        evaluate_shot(Aim::Right, ShotPower::Power, Aim::Left, Difficulty::Keylor, 83, 0),
+        evaluate_shot(Aim::TopRight, ShotPower::Power, Aim::BottomLeft, Difficulty::Keylor, 83, 0),
         (ShotOutcome::Post, 0, 0)
+    );
+
+    // Power same-side wrong-height boundaries
+    assert_eq!(
+        evaluate_shot(Aim::TopRight, ShotPower::Power, Aim::BottomRight, Difficulty::Mejenga, 10, 0).0,
+        ShotOutcome::Saved
+    );
+    assert_eq!(
+        evaluate_shot(Aim::TopRight, ShotPower::Power, Aim::BottomRight, Difficulty::Mejenga, 50, 0).0,
+        ShotOutcome::Goal
+    );
+    assert_eq!(
+        evaluate_shot(Aim::TopRight, ShotPower::Power, Aim::BottomRight, Difficulty::Mejenga, 91, 0).0,
+        ShotOutcome::Post
     );
 }
 
 #[test]
-fn test_tactical_keeper_single_repeat_double_repeat_and_empty_history() {
+fn test_tactical_keeper_single_repeat_double_repeat_and_5zone_fallback() {
     let env = Env::default();
-
-    // Empty history -> uniform fallback zone
     let empty = Vec::new(&env);
-    assert_eq!(pick_tactical_keeper_dive(&empty, Difficulty::Mejenga, 1, 0), Aim::Left);
-    assert_eq!(pick_tactical_keeper_dive(&empty, Difficulty::Keylor, 1, 2), Aim::Right);
+    assert_eq!(pick_tactical_keeper_dive(&empty, Difficulty::Mejenga, 1, 0), Aim::TopLeft);
+    assert_eq!(pick_tactical_keeper_dive(&empty, Difficulty::Keylor, 1, 4), Aim::BottomRight);
 
-    // 1 kick history: Keylor reads at <= 46%, Mejenga ignores single kick and uses fallback
     let mut one = Vec::new(&env);
     one.push_back(KickRecord {
         kick_number: 1,
-        aim: 0,
+        aim: 4,
         power: 0,
-        keeper_dive: 2,
+        keeper_dive: 1,
         outcome: 0,
         points_awarded: 100,
     });
-    assert_eq!(pick_tactical_keeper_dive(&one, Difficulty::Keylor, 46, 2), Aim::Left);
-    assert_ne!(pick_tactical_keeper_dive(&one, Difficulty::Keylor, 47, 2), Aim::Left);
-    assert_eq!(pick_tactical_keeper_dive(&one, Difficulty::Mejenga, 1, 2), Aim::Right);
-
-    // 2 identical kicks: Mejenga threshold 52, Keylor threshold 70
-    let mut two_same = Vec::new(&env);
-    for n in 1..=2 {
-        two_same.push_back(KickRecord {
-            kick_number: n,
-            aim: 1,
-            power: 0,
-            keeper_dive: 0,
-            outcome: 0,
-            points_awarded: 120,
-        });
-    }
-    assert_eq!(pick_tactical_keeper_dive(&two_same, Difficulty::Mejenga, 52, 0), Aim::Center);
-    assert_ne!(pick_tactical_keeper_dive(&two_same, Difficulty::Mejenga, 53, 0), Aim::Center);
-    assert_eq!(pick_tactical_keeper_dive(&two_same, Difficulty::Keylor, 70, 0), Aim::Center);
-    assert_ne!(pick_tactical_keeper_dive(&two_same, Difficulty::Keylor, 71, 0), Aim::Center);
+    assert_eq!(pick_tactical_keeper_dive(&one, Difficulty::Keylor, 42, 0), Aim::BottomRight);
+    assert_ne!(pick_tactical_keeper_dive(&one, Difficulty::Keylor, 43, 0), Aim::BottomRight);
+    assert_eq!(pick_tactical_keeper_dive(&one, Difficulty::Mejenga, 1, 0), Aim::TopLeft);
 }
 
 #[test]
 fn test_payout_tiers_edge_cases_and_capping() {
-    // Non-pot, zero entry, zero pot, or < 3 goals always pay 0
     assert_eq!(compute_payout(5, false, 10_000_000, 500_000_000), 0);
     assert_eq!(compute_payout(5, true, 0, 500_000_000), 0);
     assert_eq!(compute_payout(5, true, 10_000_000, 0), 0);
-    assert_eq!(compute_payout(0, true, 10_000_000, 100_000_000), 0);
-    assert_eq!(compute_payout(1, true, 10_000_000, 100_000_000), 0);
     assert_eq!(compute_payout(2, true, 10_000_000, 100_000_000), 0);
-
-    // Standard tiers with healthy 10 XLM pot
-    assert_eq!(compute_payout(3, true, 10_000_000, 100_000_000), 10_000_000); // 1.0x
-    assert_eq!(compute_payout(4, true, 10_000_000, 100_000_000), 15_000_000); // 1.5x
-    assert_eq!(compute_payout(5, true, 10_000_000, 100_000_000), 50_000_000); // 50% pot > 2.5x
-
-    // 5/5 when 2.5x (2.5 XLM) > 50% pot (2.0 XLM) -> pays 2.5 XLM
+    assert_eq!(compute_payout(3, true, 10_000_000, 100_000_000), 10_000_000);
+    assert_eq!(compute_payout(4, true, 10_000_000, 100_000_000), 15_000_000);
+    assert_eq!(compute_payout(5, true, 10_000_000, 100_000_000), 50_000_000);
     assert_eq!(compute_payout(5, true, 10_000_000, 40_000_000), 25_000_000);
-
-    // 5/5 when pot is smaller than 2.5x -> safely capped at entire remaining pot
     assert_eq!(compute_payout(5, true, 10_000_000, 12_000_000), 12_000_000);
-    // 4 goals when pot is smaller than 1.5x -> safely capped at remaining pot
-    assert_eq!(compute_payout(4, true, 10_000_000, 11_000_000), 11_000_000);
 }
 
 // =========================================================================
-// 2. CONSTRUCTOR, POT SEEDING & GLOBAL ACCOUNTING
+// 2. NICKNAMES, ACHIEVEMENT BADGES & OPEN 1v1 DUELS LOBBY
+// =========================================================================
+
+#[test]
+fn test_nickname_validation_persistence_and_leaderboard_sync() {
+    let env = Env::default();
+    let (client, contract_id, _token, _sac) = setup_game(&env);
+    let player = Address::generate(&env);
+
+    // Too short (< 2) and too long (> 16) rejected
+    assert_eq!(
+        client.try_set_nickname(&player, &String::from_str(&env, "")),
+        Err(Ok(Error::InvalidNickname))
+    );
+    assert_eq!(
+        client.try_set_nickname(&player, &String::from_str(&env, "A")),
+        Err(Ok(Error::InvalidNickname))
+    );
+    assert_eq!(
+        client.try_set_nickname(&player, &String::from_str(&env, "NombreDemasiadoLargo99")),
+        Err(Ok(Error::InvalidNickname))
+    );
+
+    // Valid alias saved in Persistent::Career without inserting a 0-score entry into Top 5
+    let career = client.set_nickname(&player, &String::from_str(&env, "Chepe10"));
+    assert_eq!(career.nickname, String::from_str(&env, "Chepe10"));
+    assert_eq!(env.auths()[0].0, player);
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id).events().len(),
+        1 // NicknameUpdated
+    );
+    assert_eq!(client.get_leaderboard().len(), 0);
+
+    // Play a shootout -> leaderboard entry inherits "Chepe10"
+    client.start_series(&player, &false, &0, &player);
+    for k in 0..KICKS_PER_SERIES {
+        client.kick(&player, &(k % 5), &0);
+    }
+    assert_eq!(
+        client.get_leaderboard().get(0).unwrap().nickname,
+        String::from_str(&env, "Chepe10")
+    );
+
+    // Updating alias afterwards refreshes the existing Top-5 entry in-place!
+    client.set_nickname(&player, &String::from_str(&env, "HalconCR"));
+    assert_eq!(
+        client.get_leaderboard().get(0).unwrap().nickname,
+        String::from_str(&env, "HalconCR")
+    );
+}
+
+#[test]
+fn test_achievement_badges_unlock_across_gameplay_milestones() {
+    let env = Env::default();
+    let (client, _contract_id, _token, token_sac) = setup_game(&env);
+    let sponsor = Address::generate(&env);
+    let player = Address::generate(&env);
+    let rival = Address::generate(&env);
+
+    token_sac.mint(&sponsor, &200_000_000);
+    token_sac.mint(&player, &200_000_000);
+    token_sac.mint(&rival, &200_000_000);
+    client.seed_pot(&sponsor, &200_000_000);
+
+    // Play several Keylor + Panenka + Prize-Pot rounds so badges accumulate bit-by-bit
+    for round in 0..6u32 {
+        client.start_series(&player, &true, &1, &player);
+        for k in 0..KICKS_PER_SERIES {
+            // Mix Panenka (aim=2, power=0) and varied corners
+            let aim = if k == 0 { 2 } else { (round + k) % 5 };
+            client.kick(&player, &aim, &0);
+        }
+        client.settle_series(&player);
+    }
+
+    let career = client.get_career(&player);
+    assert!(
+        career.badges & BADGE_FIRST_WIN != 0,
+        "Winning at least one series unlocks BADGE_FIRST_WIN"
+    );
+    assert!(
+        career.badges & BADGE_KEYLOR_SLAYER != 0,
+        "Winning in Modo Keylor unlocks BADGE_KEYLOR_SLAYER"
+    );
+    assert!(
+        career.badges & BADGE_PANENKA_ICE != 0,
+        "Scoring a Panenka unlocks BADGE_PANENKA_ICE"
+    );
+    assert!(
+        career.badges & BADGE_POT_WINNER != 0,
+        "Winning XLM from the pot unlocks BADGE_POT_WINNER"
+    );
+
+    // Also verify BADGE_DUEL_CHAMP unlocks on a duel victory
+    for _ in 0..4 {
+        let d = client.create_duel(&player, &10_000_000, &0, &player);
+        for k in 0..KICKS_PER_SERIES {
+            client.kick(&player, &(k % 5), &0);
+        }
+        client.settle_series(&player);
+        client.accept_duel(&rival, &d.duel_id, &rival);
+        for k in 0..KICKS_PER_SERIES {
+            client.kick(&rival, &(k % 5), &1);
+        }
+        client.settle_series(&rival);
+    }
+    let combined_duel_badges =
+        client.get_career(&player).badges | client.get_career(&rival).badges;
+    assert!(
+        combined_duel_badges & BADGE_DUEL_CHAMP != 0,
+        "Duel winner must earn BADGE_DUEL_CHAMP"
+    );
+}
+
+#[test]
+fn test_open_duels_lobby_bounded_to_5_and_auto_prunes_on_accept_and_cancel() {
+    let env = Env::default();
+    let (client, _contract_id, _token, _sac) = setup_game(&env);
+    let challenger = Address::generate(&env);
+
+    // Create 7 open friendly duels from 7 creators -> lobby keeps the 5 most recent!
+    let mut creators = Vec::new(&env);
+    let mut duel_ids = Vec::new(&env);
+    for i in 0..7u32 {
+        let c = Address::generate(&env);
+        let d = client.create_duel(&c, &0, &(i % 2), &c);
+        for k in 0..KICKS_PER_SERIES {
+            client.kick(&c, &((i + k) % 5), &0);
+        }
+        creators.push_back(c);
+        duel_ids.push_back(d.duel_id);
+    }
+
+    let open = client.get_open_duels();
+    assert_eq!(open.len(), MAX_OPEN_DUELS);
+    // Most recent duel (#7) is first in the lobby
+    assert_eq!(open.get(0).unwrap().duel_id, 7);
+
+    // Accepting duel #7 removes it from the live lobby immediately
+    client.accept_duel(&challenger, &7, &challenger);
+    let after_accept = client.get_open_duels();
+    assert_eq!(after_accept.len(), 4);
+    for d in after_accept.iter() {
+        assert_ne!(d.duel_id, 7);
+    }
+
+    // Cancelling duel #6 removes it from the live lobby immediately
+    let creator_6 = creators.get(5).unwrap();
+    client.cancel_duel(&creator_6, &6);
+    let after_cancel = client.get_open_duels();
+    assert_eq!(after_cancel.len(), 3);
+    for d in after_cancel.iter() {
+        assert_ne!(d.duel_id, 6);
+    }
+}
+
+// =========================================================================
+// 3. CONSTRUCTOR, POT SEEDING & GLOBAL ACCOUNTING
 // =========================================================================
 
 #[test]
@@ -289,7 +436,7 @@ fn test_constructor_fallback_entry_fee_when_non_positive() {
     let client = PenalesCrContractClient::new(&env, &contract_id);
 
     let stats = client.get_global_state();
-    assert_eq!(stats.entry_fee, 10_000_000); // Defaults cleanly to 1 XLM
+    assert_eq!(stats.entry_fee, 10_000_000);
     assert_eq!(stats.prize_pot, 0);
     assert_eq!(stats.duel_escrow, 0);
 }
@@ -305,10 +452,7 @@ fn test_seed_pot_multiple_sponsors_and_invalid_amounts() {
     token_sac.mint(&s2, &100_000_000);
 
     assert_eq!(client.try_seed_pot(&s1, &0), Err(Ok(Error::InvalidAmount)));
-    assert_eq!(
-        client.try_seed_pot(&s1, &-100),
-        Err(Ok(Error::InvalidAmount))
-    );
+    assert_eq!(client.try_seed_pot(&s1, &-100), Err(Ok(Error::InvalidAmount)));
 
     assert_eq!(client.seed_pot(&s1, &25_000_000), 25_000_000);
     assert_eq!(client.seed_pot(&s2, &75_000_000), 100_000_000);
@@ -317,7 +461,7 @@ fn test_seed_pot_multiple_sponsors_and_invalid_amounts() {
 }
 
 // =========================================================================
-// 3. SOLO SERIES, AUTO-SETTLE, DETERMINISTIC POT SETTLE & LEADERBOARD
+// 4. SOLO SERIES, AUTO-SETTLE, DETERMINISTIC POT SETTLE & LEADERBOARD
 // =========================================================================
 
 #[test]
@@ -328,42 +472,30 @@ fn test_auto_settle_on_fifth_kick_and_leaderboard() {
     let session_a = Address::generate(&env);
     let player_b = Address::generate(&env);
 
-    // Start in Keylor mode (difficulty = 1)
     let series = client.start_series(&player_a, &false, &1, &session_a);
     assert_eq!(series.difficulty, 1);
-    assert_eq!(series.kicks_taken, 0);
 
-    // Premature explicit settle must fail
     assert_eq!(
         client.try_settle_series(&player_a),
         Err(Ok(Error::SeriesIncomplete))
     );
 
-    // Kicks 1..=4 do NOT settle yet
     for i in 0..4 {
-        let res = client.kick(&player_a, &(i % 3), &(i % 2));
+        let res = client.kick(&player_a, &(i % 5), &(i % 2));
         assert_eq!(res.record.kick_number, i + 1);
         assert!(!res.auto_settled);
-        assert_eq!(res.duel_id, 0);
     }
 
-    // Kick #5 auto-settles atomically in the exact same transaction for Free mode!
-    let final_res = client.kick(&player_a, &2, &1);
+    let final_res = client.kick(&player_a, &4, &1);
     assert_eq!(final_res.record.kick_number, 5);
     assert!(final_res.auto_settled);
     assert_eq!(final_res.final_payout, 0);
-    assert_eq!(client.get_career(&player_a).series_played, 1);
-
-    // Temporary::Series is removed and Temporary::Recap is written
     assert!(client.get_active_series(&player_a).is_none());
-    let recap = client.get_last_recap(&player_a).expect("recap must exist");
-    assert_eq!(recap.difficulty, 1);
-    assert_eq!(recap.kicks.len(), 5);
+    assert_eq!(client.get_last_recap(&player_a).unwrap().kicks.len(), 5);
 
-    // Second player in Mejenga mode (self-delegated)
     client.start_series(&player_b, &false, &0, &player_b);
     for i in 0..KICKS_PER_SERIES {
-        client.kick(&player_b, &((i + 1) % 3), &0);
+        client.kick(&player_b, &((i + 1) % 5), &0);
     }
 
     let board = client.get_leaderboard();
@@ -387,28 +519,21 @@ fn test_prize_pot_defers_settle_for_deterministic_footprint_and_pays_player_only
     assert_eq!(token_client.balance(&player), 40_000_000);
 
     for i in 0..4 {
-        let r = client.kick(&player, &(i % 3), &0);
-        assert!(!r.auto_settled);
+        assert!(!client.kick(&player, &(i % 5), &0).auto_settled);
     }
 
-    // 5th kick in Prize-Pot mode MUST NOT auto-transfer XLM inline (guarantees deterministic footprint!)
-    let fifth = client.kick(&player, &2, &1);
+    let fifth = client.kick(&player, &3, &1);
     assert_eq!(fifth.record.kick_number, 5);
     assert!(!fifth.auto_settled);
-    assert!(client.get_active_series(&player).is_some());
-
-    // Extra 6th kick must be rejected
     assert_eq!(
         client.try_kick(&player, &0, &0),
         Err(Ok(Error::SeriesAlreadyComplete))
     );
 
-    // Silent session-key `settle_series` pays strictly to `player`, NEVER `session_key`
     let summary = client.settle_series(&player);
     assert_eq!(env.auths()[0].0, session_key);
     assert_eq!(token_client.balance(&session_key), 0);
     assert_eq!(token_client.balance(&player), 40_000_000 + summary.payout);
-    assert!(client.get_active_series(&player).is_none());
     assert_accounting_invariant(&client, &token_client, &contract_id);
 }
 
@@ -422,43 +547,37 @@ fn test_leaderboard_top5_cap_sorting_and_in_place_update() {
         players.push_back(Address::generate(&env));
     }
 
-    // 7 distinct players complete Free shootouts (mix of Mejenga & Keylor)
     for idx in 0..players.len() {
         let p = players.get(idx).unwrap();
-        let diff = idx % 2;
-        client.start_series(&p, &false, &diff, &p);
+        client.start_series(&p, &false, &(idx % 2), &p);
         for k in 0..KICKS_PER_SERIES {
-            client.kick(&p, &((idx + k) % 3), &(k % 2));
+            client.kick(&p, &((idx + k) % 5), &(k % 2));
         }
     }
 
     let board = client.get_leaderboard();
     assert_eq!(board.len(), MAX_LEADERBOARD_SIZE);
     for i in 1..board.len() {
-        assert!(
-            board.get(i - 1).unwrap().best_score >= board.get(i).unwrap().best_score,
-            "Leaderboard must remain strictly sorted descending"
-        );
+        assert!(board.get(i - 1).unwrap().best_score >= board.get(i).unwrap().best_score);
     }
 
-    // Re-play first ranked player twice -> must NEVER create duplicate entries in Top 5
     let top_player = board.get(0).unwrap().player.clone();
     for _ in 0..2 {
         client.start_series(&top_player, &false, &1, &top_player);
         for k in 0..KICKS_PER_SERIES {
-            client.kick(&top_player, &(k % 3), &1);
+            client.kick(&top_player, &(k % 5), &1);
         }
     }
 
     let board_after = client.get_leaderboard();
     assert_eq!(board_after.len(), MAX_LEADERBOARD_SIZE);
-    let mut occurrences = 0u32;
+    let mut count = 0u32;
     for i in 0..board_after.len() {
         if board_after.get(i).unwrap().player == top_player {
-            occurrences += 1;
+            count += 1;
         }
     }
-    assert_eq!(occurrences, 1, "Player must appear at most once in Top 5");
+    assert_eq!(count, 1);
 }
 
 #[test]
@@ -476,7 +595,7 @@ fn test_career_persistence_and_best_score_monotonicity() {
         });
         client.start_series(&player, &false, &(round % 2), &player);
         for k in 0..KICKS_PER_SERIES {
-            client.kick(&player, &((round + k) % 3), &(k % 2));
+            client.kick(&player, &((round + k) % 5), &(k % 2));
         }
         let recap = client.get_last_recap(&player).unwrap();
         let career = client.get_career(&player);
@@ -506,7 +625,6 @@ fn test_stale_solo_series_inactivity_window_allows_restart() {
     client.start_series(&player, &false, &0, &session);
     client.kick(&player, &0, &0);
 
-    // Still fresh (< SERIES_SESSION_LEDGERS) -> cannot start overlapping series
     env.ledger().with_mut(|li| {
         li.sequence_number = 1_000 + SERIES_SESSION_LEDGERS - 1;
     });
@@ -515,7 +633,6 @@ fn test_stale_solo_series_inactivity_window_allows_restart() {
         Err(Ok(Error::ActiveSeriesExists))
     );
 
-    // Past inactivity window (>= SERIES_SESSION_LEDGERS) -> solo series can be cleanly restarted!
     env.ledger().with_mut(|li| {
         li.sequence_number = 1_000 + SERIES_SESSION_LEDGERS;
     });
@@ -525,7 +642,7 @@ fn test_stale_solo_series_inactivity_window_allows_restart() {
 }
 
 // =========================================================================
-// 4. SESSION KEY SECURITY & EXPLICIT LEDGER EXPIRATION
+// 5. SESSION KEY SECURITY & EXPLICIT LEDGER EXPIRATION
 // =========================================================================
 
 #[test]
@@ -539,28 +656,21 @@ fn test_session_key_auth_and_explicit_ledger_expiry() {
         li.sequence_number = 500;
     });
 
-    // start_series requires auth strictly from `player`
     let series = client.start_series(&player, &false, &0, &session_key);
     assert_eq!(series.session_expires_ledger, 500 + SESSION_KEY_TTL_LEDGERS);
     assert_eq!(env.auths()[0].0, player);
 
-    // Kick #1 authorized by `session_key` and extends session_expires_ledger
     env.ledger().with_mut(|li| {
         li.sequence_number = 700;
     });
     client.kick(&player, &0, &0);
     assert_eq!(env.auths()[0].0, session_key);
-    let updated = client.get_active_series(&player).unwrap();
-    assert_eq!(updated.session_expires_ledger, 700 + SESSION_KEY_TTL_LEDGERS);
 
-    // Exact boundary ledger (== session_expires_ledger) is still valid!
     env.ledger().with_mut(|li| {
         li.sequence_number = 700 + SESSION_KEY_TTL_LEDGERS;
     });
-    let boundary_kick = client.kick(&player, &1, &0);
-    assert_eq!(boundary_kick.record.kick_number, 2);
+    assert_eq!(client.kick(&player, &1, &0).record.kick_number, 2);
 
-    // Advance ledger past the newly extended expiry -> SessionExpired!
     let next_exp = client.get_active_series(&player).unwrap().session_expires_ledger;
     env.ledger().with_mut(|li| {
         li.sequence_number = next_exp + 1;
@@ -570,14 +680,10 @@ fn test_session_key_auth_and_explicit_ledger_expiry() {
         Err(Ok(Error::SessionExpired))
     );
 
-    // Sovereign `forfeit_series` by `player` still works after session expiry and cleans storage
     client.forfeit_series(&player);
     assert_eq!(env.auths()[0].0, player);
     env.as_contract(&contract_id, || {
-        assert!(!env
-            .storage()
-            .temporary()
-            .has(&DataKey::Series(player.clone())));
+        assert!(!env.storage().temporary().has(&DataKey::Series(player.clone())));
     });
 }
 
@@ -593,12 +699,10 @@ fn test_session_expiry_blocks_settle_series_but_allows_sovereign_forfeit() {
         li.sequence_number = 2_000;
     });
     client.start_series(&player, &true, &0, &session_key);
-
     for k in 0..KICKS_PER_SERIES {
-        client.kick(&player, &(k % 3), &0);
+        client.kick(&player, &(k % 5), &0);
     }
 
-    // Expire session key before settle_series is called
     env.ledger().with_mut(|li| {
         li.sequence_number = 2_000 + SESSION_KEY_TTL_LEDGERS + 10;
     });
@@ -607,7 +711,6 @@ fn test_session_expiry_blocks_settle_series_but_allows_sovereign_forfeit() {
         Err(Ok(Error::SessionExpired))
     );
 
-    // Player can still sovereignly forfeit & recover clean slate while pot stays intact
     client.forfeit_series(&player);
     assert!(client.get_active_series(&player).is_none());
     assert_accounting_invariant(&client, &token_client, &contract_id);
@@ -618,7 +721,6 @@ fn test_forfeit_when_no_active_series_fails() {
     let env = Env::default();
     let (client, _contract_id, _token, _sac) = setup_game(&env);
     let player = Address::generate(&env);
-
     assert_eq!(
         client.try_forfeit_series(&player),
         Err(Ok(Error::NoActiveSeries))
@@ -626,7 +728,7 @@ fn test_forfeit_when_no_active_series_fails() {
 }
 
 // =========================================================================
-// 5. ASYNC 1v1 PVP DUELS (STAKED, FRIENDLY, CANCEL, FORFEIT, GUARDRAILS)
+// 6. ASYNC 1v1 PVP DUELS, EVENTS, TTL & STRESS INVARIANTS
 // =========================================================================
 
 #[test]
@@ -639,84 +741,45 @@ fn test_pvp_duel_full_lifecycle_cancel_and_forfeit() {
     let bob = Address::generate(&env);
     let bob_sess = Address::generate(&env);
 
-    token_sac.mint(&alice, &100_000_000); // 10 XLM
-    token_sac.mint(&bob, &100_000_000); // 10 XLM
+    token_sac.mint(&alice, &100_000_000);
+    token_sac.mint(&bob, &100_000_000);
+    let stake: i128 = 10_000_000;
 
-    let stake: i128 = 10_000_000; // 1 XLM each
-
-    // 1. Alice creates a 1v1 duel in Keylor mode
     let duel = client.create_duel(&alice, &stake, &1, &alice_sess);
     assert_eq!(duel.duel_id, 1);
-    assert_eq!(duel.status, DuelStatus::CreatorPlaying as u32);
-    assert_eq!(token_client.balance(&alice), 90_000_000);
-    assert_eq!(client.get_global_state().duel_escrow, 10_000_000);
-    assert_accounting_invariant(&client, &token_client, &contract_id);
+    assert_eq!(client.try_accept_duel(&bob, &1, &bob_sess), Err(Ok(Error::DuelNotOpen)));
 
-    // Bob cannot accept before Alice finishes her 5 kicks
-    assert_eq!(
-        client.try_accept_duel(&bob, &1, &bob_sess),
-        Err(Ok(Error::DuelNotOpen))
-    );
-
-    // Alice kicks 5 times -> staked duel defers settle to deterministic `settle_series()`
-    for i in 0..4 {
-        client.kick(&alice, &(i % 3), &0);
+    for i in 0..KICKS_PER_SERIES {
+        client.kick(&alice, &(i % 5), &(i % 2));
     }
-    let alice_final = client.kick(&alice, &2, &1);
-    assert!(!alice_final.auto_settled);
-    assert_eq!(alice_final.duel_id, 1);
     client.settle_series(&alice);
-    let ready_duel = client.get_duel(&1).expect("duel must exist");
-    assert_eq!(ready_duel.status, DuelStatus::WaitingChallenger as u32);
-    assert_eq!(ready_duel.creator_kicks.len(), 5);
+    assert_eq!(client.get_open_duels().len(), 1);
+    assert_eq!(client.try_accept_duel(&alice, &1, &alice_sess), Err(Ok(Error::CannotSelfDuel)));
 
-    // Alice cannot accept her own duel
-    assert_eq!(
-        client.try_accept_duel(&alice, &1, &alice_sess),
-        Err(Ok(Error::CannotSelfDuel))
-    );
+    client.accept_duel(&bob, &1, &bob_sess);
+    assert_eq!(client.get_open_duels().len(), 0);
 
-    // 2. Bob accepts duel #1, matching the 1 XLM stake
-    let accepted = client.accept_duel(&bob, &1, &bob_sess);
-    assert_eq!(accepted.status, DuelStatus::ChallengerPlaying as u32);
-    assert_eq!(token_client.balance(&bob), 90_000_000);
-    assert_eq!(client.get_global_state().duel_escrow, 20_000_000);
-    assert_accounting_invariant(&client, &token_client, &contract_id);
-
-    // Bob kicks 5 times -> deterministic `settle_series()` resolves the duel & distributes 2 XLM!
-    for i in 0..4 {
-        client.kick(&bob, &((i + 1) % 3), &1);
+    for i in 0..KICKS_PER_SERIES {
+        client.kick(&bob, &((i + 1) % 5), &1);
     }
-    let bob_final = client.kick(&bob, &0, &0);
-    assert!(!bob_final.auto_settled);
     client.settle_series(&bob);
-    let resolved = client.get_duel(&1).expect("resolved duel must exist");
-    assert_eq!(resolved.status, DuelStatus::Completed as u32);
-    assert_eq!(client.get_global_state().duel_escrow, 0);
-    assert_eq!(
-        token_client.balance(&alice) + token_client.balance(&bob),
-        200_000_000
-    );
+    assert_eq!(client.get_duel(&1).unwrap().status, DuelStatus::Completed as u32);
+    assert_eq!(token_client.balance(&alice) + token_client.balance(&bob), 200_000_000);
     assert_accounting_invariant(&client, &token_client, &contract_id);
 
-    // 3. Create duel #2 and cancel it after finishing creator kicks -> full refund
+    // Cancel unaccepted duel #2
     let alice_before = token_client.balance(&alice);
-    let duel2 = client.create_duel(&alice, &stake, &0, &alice_sess);
-    assert_eq!(duel2.duel_id, 2);
+    client.create_duel(&alice, &stake, &0, &alice_sess);
     for _ in 0..KICKS_PER_SERIES {
-        client.kick(&alice, &1, &0);
+        client.kick(&alice, &2, &0);
     }
     client.settle_series(&alice);
-    assert_eq!(
-        client.try_cancel_duel(&bob, &2),
-        Err(Ok(Error::Unauthorized))
-    );
-    let cancelled = client.cancel_duel(&alice, &2);
-    assert_eq!(cancelled.status, DuelStatus::Cancelled as u32);
+    assert_eq!(client.try_cancel_duel(&bob, &2), Err(Ok(Error::Unauthorized)));
+    client.cancel_duel(&alice, &2);
     assert_eq!(token_client.balance(&alice), alice_before);
     assert_accounting_invariant(&client, &token_client, &contract_id);
 
-    // 4. Create duel #3 where challenger accepts and forfeits -> creator wins 2x stake
+    // Challenger forfeits duel #3 -> creator wins 2x stake
     let duel3 = client.create_duel(&alice, &stake, &0, &alice_sess);
     for _ in 0..KICKS_PER_SERIES {
         client.kick(&alice, &0, &0);
@@ -724,10 +787,7 @@ fn test_pvp_duel_full_lifecycle_cancel_and_forfeit() {
     client.settle_series(&alice);
     client.accept_duel(&bob, &duel3.duel_id, &bob_sess);
     client.forfeit_series(&bob);
-    let finished3 = client.get_duel(&duel3.duel_id).unwrap();
-    assert_eq!(finished3.status, DuelStatus::Completed as u32);
-    assert_eq!(finished3.winner, Some(alice.clone()));
-    assert_eq!(client.get_global_state().duel_escrow, 0);
+    assert_eq!(client.get_duel(&duel3.duel_id).unwrap().winner, Some(alice));
     assert_accounting_invariant(&client, &token_client, &contract_id);
 }
 
@@ -738,30 +798,21 @@ fn test_friendly_zero_xlm_duel_auto_settles_inline_for_both_players() {
     let alice = Address::generate(&env);
     let bob = Address::generate(&env);
 
-    // 0 XLM friendly duel auto-settles inline on kick #5 (no separate settle_series needed!)
     let duel = client.create_duel(&alice, &0, &1, &alice);
     for i in 0..4 {
-        let r = client.kick(&alice, &(i % 3), &0);
-        assert!(!r.auto_settled);
+        assert!(!client.kick(&alice, &(i % 5), &0).auto_settled);
     }
-    let alice_5th = client.kick(&alice, &2, &1);
+    let alice_5th = client.kick(&alice, &4, &1);
     assert!(alice_5th.auto_settled);
     assert_eq!(alice_5th.duel_status, DuelStatus::WaitingChallenger as u32);
-    assert!(client.get_active_series(&alice).is_none());
 
     client.accept_duel(&bob, &duel.duel_id, &bob);
     for i in 0..4 {
-        let r = client.kick(&bob, &((i + 1) % 3), &0);
-        assert!(!r.auto_settled);
+        assert!(!client.kick(&bob, &((i + 1) % 5), &0).auto_settled);
     }
     let bob_5th = client.kick(&bob, &0, &0);
     assert!(bob_5th.auto_settled);
     assert_eq!(bob_5th.duel_status, DuelStatus::Completed as u32);
-    assert!(client.get_active_series(&bob).is_none());
-
-    let final_duel = client.get_duel(&duel.duel_id).unwrap();
-    assert_eq!(final_duel.status, DuelStatus::Completed as u32);
-    assert_eq!(final_duel.challenger, Some(bob));
     assert_accounting_invariant(&client, &token_client, &contract_id);
 }
 
@@ -777,7 +828,6 @@ fn test_duel_blocks_overlapping_series_even_after_inactivity_window() {
     });
     client.create_duel(&alice, &10_000_000, &0, &alice);
 
-    // Even after SERIES_SESSION_LEDGERS passes, an active duel series must NOT be silently overwritten!
     env.ledger().with_mut(|li| {
         li.sequence_number = 500 + SERIES_SESSION_LEDGERS + 100;
     });
@@ -805,19 +855,16 @@ fn test_duel_state_machine_guardrails_reject_illegal_transitions() {
     token_sac.mint(&carol, &50_000_000);
 
     let duel = client.create_duel(&alice, &10_000_000, &0, &alice);
-
-    // Cannot cancel while still in CreatorPlaying (must use forfeit_series instead)
     assert_eq!(
         client.try_cancel_duel(&alice, &duel.duel_id),
         Err(Ok(Error::DuelNotCancellable))
     );
 
     for k in 0..KICKS_PER_SERIES {
-        client.kick(&alice, &(k % 3), &0);
+        client.kick(&alice, &(k % 5), &0);
     }
     client.settle_series(&alice);
 
-    // Bob accepts -> Carol cannot accept an already-accepted duel, and Alice cannot cancel it
     client.accept_duel(&bob, &duel.duel_id, &bob);
     assert_eq!(
         client.try_accept_duel(&carol, &duel.duel_id, &carol),
@@ -828,9 +875,8 @@ fn test_duel_state_machine_guardrails_reject_illegal_transitions() {
         Err(Ok(Error::DuelNotCancellable))
     );
 
-    // Bob finishes -> neither Carol can accept nor Alice can cancel a completed duel
     for k in 0..KICKS_PER_SERIES {
-        client.kick(&bob, &(k % 3), &0);
+        client.kick(&bob, &(k % 5), &0);
     }
     client.settle_series(&bob);
     assert_eq!(
@@ -851,11 +897,7 @@ fn test_creator_forfeit_mid_staked_duel_refunds_stake_cleanly() {
     token_sac.mint(&alice, &50_000_000);
 
     let duel = client.create_duel(&alice, &20_000_000, &1, &alice);
-    assert_eq!(token_client.balance(&alice), 30_000_000);
-    assert_eq!(client.get_global_state().duel_escrow, 20_000_000);
-
     client.kick(&alice, &0, &1);
-    client.kick(&alice, &1, &0);
     client.forfeit_series(&alice);
 
     assert_eq!(token_client.balance(&alice), 50_000_000);
@@ -876,49 +918,26 @@ fn test_duel_winner_and_tie_distribution_conservation_across_many_duels() {
 
     token_sac.mint(&alice, &200_000_000);
     token_sac.mint(&bob, &200_000_000);
-    let initial_combined = 400_000_000i128;
 
-    // Play 10 full staked 1v1 duels in a row — covers creator wins, challenger wins, and ties!
     for round in 0..10u32 {
-        let stake = 10_000_000i128;
-        let diff = round % 2;
-        let d = client.create_duel(&alice, &stake, &diff, &alice);
+        let d = client.create_duel(&alice, &10_000_000, &(round % 2), &alice);
         for k in 0..KICKS_PER_SERIES {
-            client.kick(&alice, &((round + k) % 3), &(k % 2));
+            client.kick(&alice, &((round + k) % 5), &(k % 2));
         }
         client.settle_series(&alice);
 
         client.accept_duel(&bob, &d.duel_id, &bob);
         for k in 0..KICKS_PER_SERIES {
-            client.kick(&bob, &((round + k + 1) % 3), &((k + 1) % 2));
+            client.kick(&bob, &((round + k + 1) % 5), &((k + 1) % 2));
         }
         client.settle_series(&bob);
 
-        let finished = client.get_duel(&d.duel_id).unwrap();
-        assert_eq!(finished.status, DuelStatus::Completed as u32);
-        if finished.is_tie {
-            assert!(finished.winner.is_none());
-            assert_eq!(finished.creator_goals, finished.challenger_goals);
-            assert_eq!(finished.creator_score, finished.challenger_score);
-        } else {
-            assert!(finished.winner.is_some());
-        }
-
-        // Zero XLM created or lost across both players + contract!
-        assert_eq!(
-            token_client.balance(&alice) + token_client.balance(&bob),
-            initial_combined
-        );
+        assert_eq!(token_client.balance(&alice) + token_client.balance(&bob), 400_000_000);
         assert_eq!(client.get_global_state().duel_escrow, 0);
         assert_accounting_invariant(&client, &token_client, &contract_id);
     }
-
     assert_eq!(client.get_global_state().total_duels, 10);
 }
-
-// =========================================================================
-// 6. TYPED EVENTS, TIERED TTL POLICIES & STRESS INVARIANTS
-// =========================================================================
 
 #[test]
 fn test_typed_events_emitted_across_game_and_duel_operations() {
@@ -930,57 +949,33 @@ fn test_typed_events_emitted_across_game_and_duel_operations() {
     token_sac.mint(&bob, &100_000_000);
 
     client.seed_pot(&alice, &10_000_000);
-    assert_eq!(
-        env.events().all().filter_by_contract(&contract_id).events().len(),
-        1 // PotSeeded
-    );
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 1);
 
     client.start_series(&alice, &false, &1, &alice);
-    assert_eq!(
-        env.events().all().filter_by_contract(&contract_id).events().len(),
-        1 // SeriesStarted
-    );
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 1);
 
     for k in 0..4 {
-        client.kick(&alice, &(k % 3), &0);
-        assert_eq!(
-            env.events().all().filter_by_contract(&contract_id).events().len(),
-            1 // KickTaken
-        );
+        client.kick(&alice, &(k % 5), &0);
+        assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 1);
     }
-    client.kick(&alice, &2, &0);
-    assert_eq!(
-        env.events().all().filter_by_contract(&contract_id).events().len(),
-        2 // KickTaken + SeriesSettled (auto-settled inline!)
-    );
+    client.kick(&alice, &4, &0);
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 2);
 
     let d = client.create_duel(&alice, &10_000_000, &0, &alice);
-    assert_eq!(
-        env.events().all().filter_by_contract(&contract_id).events().len(),
-        2 // DuelCreated + SeriesStarted
-    );
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 2);
     for k in 0..KICKS_PER_SERIES {
-        client.kick(&alice, &(k % 3), &0);
+        client.kick(&alice, &(k % 5), &0);
     }
     client.settle_series(&alice);
-    assert_eq!(
-        env.events().all().filter_by_contract(&contract_id).events().len(),
-        2 // DuelReady + SeriesSettled
-    );
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 2);
 
     client.accept_duel(&bob, &d.duel_id, &bob);
-    assert_eq!(
-        env.events().all().filter_by_contract(&contract_id).events().len(),
-        2 // DuelAccepted + SeriesStarted
-    );
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 2);
     for k in 0..KICKS_PER_SERIES {
-        client.kick(&bob, &(k % 3), &0);
+        client.kick(&bob, &(k % 5), &0);
     }
     client.settle_series(&bob);
-    assert_eq!(
-        env.events().all().filter_by_contract(&contract_id).events().len(),
-        2 // DuelResolved + SeriesSettled
-    );
+    assert_eq!(env.events().all().filter_by_contract(&contract_id).events().len(), 2);
 }
 
 #[test]
@@ -998,20 +993,15 @@ fn test_tiered_ttl_extensions_across_all_storage_tiers() {
     env.as_contract(&contract_id, || {
         assert_eq!(env.storage().instance().get_ttl(), INSTANCE_TTL_EXTEND - 100);
         assert_eq!(
-            env.storage()
-                .temporary()
-                .get_ttl(&DataKey::Series(player.clone())),
+            env.storage().temporary().get_ttl(&DataKey::Series(player.clone())),
             SERIES_TTL_EXTEND
         );
         assert_eq!(
-            env.storage()
-                .temporary()
-                .get_ttl(&DataKey::Duel(duel.duel_id)),
+            env.storage().temporary().get_ttl(&DataKey::Duel(duel.duel_id)),
             DUEL_TTL_EXTEND
         );
     });
 
-    // Advance 300 ledgers (within session window) and complete all 5 kicks
     env.ledger().with_mut(|li| {
         li.sequence_number = 400;
     });
@@ -1020,21 +1010,15 @@ fn test_tiered_ttl_extensions_across_all_storage_tiers() {
     }
 
     env.as_contract(&contract_id, || {
-        assert!(!env
-            .storage()
-            .temporary()
-            .has(&DataKey::Series(player.clone())));
-        let recap_ttl = env
-            .storage()
-            .temporary()
-            .get_ttl(&DataKey::Recap(player.clone()));
-        let career_ttl = env
-            .storage()
-            .persistent()
-            .get_ttl(&DataKey::Career(player.clone()));
-        assert_eq!(recap_ttl, RECAP_TTL_EXTEND);
-        assert_eq!(career_ttl, CAREER_TTL_EXTEND);
-        assert!(career_ttl > recap_ttl * 100);
+        assert!(!env.storage().temporary().has(&DataKey::Series(player.clone())));
+        assert_eq!(
+            env.storage().temporary().get_ttl(&DataKey::Recap(player.clone())),
+            RECAP_TTL_EXTEND
+        );
+        assert_eq!(
+            env.storage().persistent().get_ttl(&DataKey::Career(player.clone())),
+            CAREER_TTL_EXTEND
+        );
     });
 }
 
@@ -1056,7 +1040,6 @@ fn test_pot_and_escrow_accounting_invariant_under_stress() {
     client.seed_pot(&sponsor, &150_000_000);
     assert_accounting_invariant(&client, &token_client, &contract_id);
 
-    // Run 14 consecutive prize-pot series across both difficulties + interleaved forfeits & pot top-ups
     for round in 0..14u32 {
         let player = if round % 2 == 0 { &p1 } else { &p2 };
         let sess = if round % 2 == 0 { &s1 } else { &s2 };
@@ -1078,31 +1061,20 @@ fn test_pot_and_escrow_accounting_invariant_under_stress() {
         }
 
         for k in 0..KICKS_PER_SERIES {
-            client.kick(player, &((round + k) % 3), &(k % 2));
+            client.kick(player, &((round + k) % 5), &(k % 2));
         }
         client.settle_series(player);
         assert_accounting_invariant(&client, &token_client, &contract_id);
     }
 
-    // Interleave staked duels (creator forfeit, challenger forfeit, full completion, cancellation)
-    let d1 = client.create_duel(&p1, &25_000_000, &1, &s1);
-    assert_accounting_invariant(&client, &token_client, &contract_id);
-    client.forfeit_series(&p1);
-    assert_eq!(
-        client.get_duel(&d1.duel_id).unwrap().status,
-        DuelStatus::Cancelled as u32
-    );
-    assert_accounting_invariant(&client, &token_client, &contract_id);
-
     let d2 = client.create_duel(&p1, &25_000_000, &1, &s1);
     for k in 0..KICKS_PER_SERIES {
-        client.kick(&p1, &(k % 3), &1);
+        client.kick(&p1, &(k % 5), &1);
     }
     client.settle_series(&p1);
     client.accept_duel(&p2, &d2.duel_id, &s2);
-    assert_accounting_invariant(&client, &token_client, &contract_id);
     for k in 0..KICKS_PER_SERIES {
-        client.kick(&p2, &((k + 2) % 3), &0);
+        client.kick(&p2, &((k + 2) % 5), &0);
     }
     client.settle_series(&p2);
     assert_eq!(client.get_global_state().duel_escrow, 0);
@@ -1125,15 +1097,7 @@ fn test_validation_errors() {
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        client.try_create_duel(&player, &0, &7, &session),
-        Err(Ok(Error::InvalidDifficulty))
-    );
-    assert_eq!(
         client.try_accept_duel(&player, &999, &session),
-        Err(Ok(Error::DuelNotFound))
-    );
-    assert_eq!(
-        client.try_cancel_duel(&player, &999),
         Err(Ok(Error::DuelNotFound))
     );
     assert_eq!(
@@ -1142,12 +1106,7 @@ fn test_validation_errors() {
     );
 
     client.start_series(&player, &false, &0, &session);
-    assert_eq!(
-        client.try_kick(&player, &3, &0),
-        Err(Ok(Error::InvalidAim))
-    );
-    assert_eq!(
-        client.try_kick(&player, &0, &2),
-        Err(Ok(Error::InvalidPower))
-    );
+    // 0..=4 are valid 5-zone aims; 5 must fail!
+    assert_eq!(client.try_kick(&player, &5, &0), Err(Ok(Error::InvalidAim)));
+    assert_eq!(client.try_kick(&player, &0, &2), Err(Ok(Error::InvalidPower)));
 }

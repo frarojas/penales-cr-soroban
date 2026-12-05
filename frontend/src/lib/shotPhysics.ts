@@ -3,6 +3,11 @@ import type { AimZone, RawKickRecord, ShotPowerMode } from "./penalesContract";
 export const BALL_ORIGIN = { x: 560, y: 520 };
 export const GOAL_LINE_Y = 358;
 
+/**
+ * 5 real target zones across the goalmouth:
+ * 0 = Ángulo Izq (TopLeft), 1 = Raso Izq (BottomLeft), 2 = Panenka (Center),
+ * 3 = Ángulo Der (TopRight), 4 = Raso Der (BottomRight).
+ */
 export const GOAL_TARGETS: Record<
   AimZone,
   {
@@ -10,25 +15,55 @@ export const GOAL_TARGETS: Record<
     yPlaced: number;
     yBlast: number;
     label: string;
+    shortLabel: string;
+    side: "left" | "center" | "right";
+    height: "top" | "bottom" | "center";
   }
 > = {
   0: {
-    x: 382,
-    yPlaced: 256,
-    yBlast: 180,
-    label: "Izquierda",
+    x: 376,
+    yPlaced: 186,
+    yBlast: 168,
+    label: "Ángulo Izq",
+    shortLabel: "ARR IZQ",
+    side: "left",
+    height: "top",
   },
   1: {
-    x: 560,
-    yPlaced: 174,
-    yBlast: 158,
-    label: "Panenka",
+    x: 382,
+    yPlaced: 314,
+    yBlast: 298,
+    label: "Raso Izq",
+    shortLabel: "RASO IZQ",
+    side: "left",
+    height: "bottom",
   },
   2: {
+    x: 560,
+    yPlaced: 184,
+    yBlast: 162,
+    label: "Panenka",
+    shortLabel: "PANENKA",
+    side: "center",
+    height: "center",
+  },
+  3: {
+    x: 744,
+    yPlaced: 186,
+    yBlast: 168,
+    label: "Ángulo Der",
+    shortLabel: "ARR DER",
+    side: "right",
+    height: "top",
+  },
+  4: {
     x: 738,
-    yPlaced: 256,
-    yBlast: 180,
-    label: "Derecha",
+    yPlaced: 314,
+    yBlast: 298,
+    label: "Raso Der",
+    shortLabel: "RASO DER",
+    side: "right",
+    height: "bottom",
   },
 };
 
@@ -83,7 +118,7 @@ export interface NetRippleFrame {
   active: boolean;
   bulgeX: number;
   bulgeY: number;
-  intensity: number; // -1..1 damped oscillation
+  intensity: number;
   skewDeg: number;
   scaleY: number;
 }
@@ -92,7 +127,7 @@ export interface ShotAnimationFrame {
   elapsedMs: number;
   flightMs: number;
   phase: "flight" | "impact";
-  impactProgress: number; // 0 before impact, 0..1 after impact
+  impactProgress: number;
   ballX: number;
   ballY: number;
   ballScaleX: number;
@@ -105,7 +140,7 @@ export interface ShotAnimationFrame {
   shadowOpacity: number;
   trail: TrailSample[];
   boot: BootSwingFrame;
-  divotProgress: number; // 0..1 right at takeoff
+  divotProgress: number;
   keeper: KeeperPose;
   netRipple: NetRippleFrame;
   impactRing: {
@@ -124,7 +159,7 @@ export interface ShotAnimationFrame {
 }
 
 export function getFlightDurationMs(kick: RawKickRecord): number {
-  const isPanenka = kick.aim === 1 && kick.power === 0;
+  const isPanenka = kick.aim === 2 && kick.power === 0;
   if (kick.power === 1) return 340;
   if (isPanenka) return 620;
   return 470;
@@ -165,11 +200,12 @@ export function getShotEndpoints(kick: RawKickRecord): {
   isPanenka: boolean;
   isBlast: boolean;
 } {
-  const aim = (kick.aim as AimZone) ?? 1;
+  const aim = (kick.aim as AimZone) ?? 2;
   const power = (kick.power as ShotPowerMode) ?? 0;
-  const target = GOAL_TARGETS[aim] ?? GOAL_TARGETS[1];
+  const target = GOAL_TARGETS[aim] ?? GOAL_TARGETS[2];
   const isBlast = power === 1;
-  const isPanenka = aim === 1 && power === 0;
+  const isPanenka = aim === 2 && power === 0;
+  const isLow = target.height === "bottom";
 
   let endX = target.x;
   let endY = isBlast ? target.yBlast : target.yPlaced;
@@ -177,11 +213,14 @@ export function getShotEndpoints(kick: RawKickRecord): {
   if (kick.outcome === 2) {
     // Crossbar clang!
     endY = 136;
-    endX = aim === 0 ? 426 : aim === 2 ? 694 : 560;
+    endX =
+      target.side === "left" ? 416 : target.side === "right" ? 704 : 560;
   } else if (kick.outcome === 1) {
-    // Keeper parry contact point
-    endX = aim === 0 ? 396 : aim === 2 ? 724 : 560;
-    endY = aim === 1 ? 210 : isBlast ? 214 : 258;
+    // Keeper parry contact point matching corner height
+    endX =
+      target.side === "left" ? 396 : target.side === "right" ? 724 : 560;
+    endY =
+      target.side === "center" ? 210 : isLow ? 308 : 204;
   }
 
   const lateralDelta = endX - BALL_ORIGIN.x;
@@ -196,9 +235,11 @@ export function getShotEndpoints(kick: RawKickRecord): {
   const ctrlX = (BALL_ORIGIN.x + endX) / 2 + curveBend;
   const ctrlY = isPanenka
     ? 86
-    : isBlast
-      ? (BALL_ORIGIN.y + endY) / 2 - 22
-      : (BALL_ORIGIN.y + endY) / 2 - 74;
+    : isLow
+      ? (BALL_ORIGIN.y + endY) / 2 - 14
+      : isBlast
+        ? (BALL_ORIGIN.y + endY) / 2 - 22
+        : (BALL_ORIGIN.y + endY) / 2 - 74;
 
   return { endX, endY, ctrlX, ctrlY, isPanenka, isBlast };
 }
@@ -208,10 +249,14 @@ function computeKeeperDive(
   elapsedMs: number,
   flightMs: number
 ): KeeperPose {
-  const dive = kick.keeper_dive as AimZone;
+  const dive = (kick.keeper_dive as AimZone) ?? 2;
+  const diveInfo = GOAL_TARGETS[dive] ?? GOAL_TARGETS[2];
   const outcome = kick.outcome;
   const uFlight = clamp01(elapsedMs / flightMs);
   const afterMs = Math.max(0, elapsedMs - flightMs);
+
+  const dir =
+    diveInfo.side === "left" ? -1 : diveInfo.side === "right" ? 1 : 0;
 
   // Brief explosive spring crouch before takeoff (first 16% of flight)
   if (uFlight < 0.16) {
@@ -220,7 +265,7 @@ function computeKeeperDive(
     return {
       tx: 0,
       ty: squat * 10,
-      rotDeg: dive === 0 ? -4 * squat : dive === 2 ? 4 * squat : 0,
+      rotDeg: dir * 4 * squat,
       scaleX: 1 + squat * 0.08,
       scaleY: 1 - squat * 0.11,
       leftArmDeg: -10 * squat,
@@ -241,8 +286,8 @@ function computeKeeperDive(
   const airU = clamp01((uFlight - 0.16) / 0.84);
   const airEase = easeOutCubic(airU);
 
-  // Center jump (dive === 1)
-  if (dive === 1) {
+  // Center vertical jump (dive === 2)
+  if (dir === 0) {
     const landU = clamp01(afterMs / 340);
     const jumpPeak = -44;
     let ty = lerp(0, jumpPeak, airEase);
@@ -252,7 +297,6 @@ function computeKeeperDive(
     let rightArmDeg = lerp(0, -44, airEase);
 
     if (afterMs > 0) {
-      // Gravity drop back onto the turf with springy landing
       if (landU < 0.72) {
         const dropT = landU / 0.72;
         ty = lerp(jumpPeak, 6, dropT * dropT);
@@ -265,12 +309,10 @@ function computeKeeperDive(
         scaleX = lerp(1.07, 1, easeOutCubic(recoverT));
       }
       if (outcome === 1) {
-        // Saved! Fist pump celebration
         const pump = Math.sin(Math.min(1, afterMs / 500) * Math.PI * 2) * 10;
         leftArmDeg = 52 + pump;
         rightArmDeg = -52 - pump;
       } else {
-        // Conceded / crossbar slump
         leftArmDeg = lerp(44, -22, easeOutCubic(clamp01(afterMs / 420)));
         rightArmDeg = lerp(-44, 22, easeOutCubic(clamp01(afterMs / 420)));
       }
@@ -292,21 +334,28 @@ function computeKeeperDive(
       shadowOpacity: 0.42 - heightRatio * 0.16,
       dustX: 560,
       dustY: 360,
-      dustScale: afterMs > 180 && afterMs < 560 ? lerp(0.4, 1.25, (afterMs - 180) / 380) : 0,
-      dustOpacity: afterMs > 180 && afterMs < 560 ? (1 - (afterMs - 180) / 380) * 0.55 : 0,
+      dustScale:
+        afterMs > 180 && afterMs < 560
+          ? lerp(0.4, 1.25, (afterMs - 180) / 380)
+          : 0,
+      dustOpacity:
+        afterMs > 180 && afterMs < 560
+          ? (1 - (afterMs - 180) / 380) * 0.55
+          : 0,
       mood: afterMs > 60 ? (outcome === 1 ? "saved" : "conceded") : "diving",
     };
   }
 
-  // Side full-extension athletic dive pivoting cleanly around center of mass (560, 286)
-  // Keeps the goalkeeper grounded inside the goalposts (300..820) and visible on mobile!
-  const dir = dive === 0 ? -1 : 1;
-  const airborneTx = dir * 102;
-  const airborneTy = kick.power === 1 ? -26 : -10;
-  const airborneRot = dir * 56;
+  // Side dive: High full-extension stretch for Top corners (0, 3) vs. Low grass-skimming dive for Bottom corners (1, 4)!
+  const isHighDive = diveInfo.height === "top";
+  const airborneTx = dir * (isHighDive ? 102 : 106);
+  const airborneTy = isHighDive ? -32 : 24;
+  const airborneRot = dir * (isHighDive ? 54 : 74);
 
   let tx = lerp(0, airborneTx, airEase);
-  let ty = lerp(0, airborneTy, Math.sin(airEase * Math.PI * 0.65));
+  let ty = isHighDive
+    ? lerp(0, airborneTy, Math.sin(airEase * Math.PI * 0.65))
+    : lerp(0, airborneTy, airEase);
   let rotDeg = lerp(0, airborneRot, airEase);
   let scaleX = lerp(1.04, 1.03, airEase);
   let scaleY = lerp(0.96, 1.04, airEase);
@@ -320,24 +369,21 @@ function computeKeeperDive(
   let dustOpacity = 0;
 
   if (afterMs > 0) {
-    // Landing + controlled turf slide inside the goal mouth
     const landU = clamp01(afterMs / 440);
     const slideEase = easeOutExpo(landU);
     tx = airborneTx + dir * 14 * slideEase;
     ty = lerp(airborneTy, 40, easeOutCubic(clamp01(afterMs / 270)));
-    rotDeg = lerp(airborneRot, dir * 74, easeOutCubic(clamp01(afterMs / 290)));
+    rotDeg = lerp(airborneRot, dir * 76, easeOutCubic(clamp01(afterMs / 290)));
     scaleX = 1.02;
     scaleY = 0.96;
 
-    // Turf dust puff right as keeper hits the grass and slides
-    if (afterMs >= 90 && afterMs <= 760) {
-      const d = (afterMs - 90) / 670;
+    if (afterMs >= 80 && afterMs <= 760) {
+      const d = (afterMs - 80) / 680;
       dustScale = lerp(0.35, 1.45, easeOutCubic(d));
       dustOpacity = Math.sin(d * Math.PI) * 0.72;
     }
 
     if (outcome === 1 && afterMs > 340) {
-      // Triumphant fist raise on save
       const celeb = Math.sin(clamp01((afterMs - 340) / 480) * Math.PI) * 14;
       if (dir === -1) leftArmDeg = 36 + celeb;
       else rightArmDeg = -36 - celeb;
@@ -356,7 +402,7 @@ function computeKeeperDive(
     rightArmScale,
     shadowTx: tx,
     shadowScaleX: afterMs > 120 ? 1.48 : lerp(1, 1.28, airEase),
-    shadowOpacity: afterMs > 120 ? 0.44 : 0.28,
+    shadowOpacity: afterMs > 120 ? 0.44 : 0.3,
     dustX: 560 + tx - dir * 14,
     dustY: 364,
     dustScale,
@@ -377,7 +423,6 @@ function buildParticles(
   const particles: SparkParticle[] = [];
 
   if (kick.outcome === 0) {
-    // Goal: vibrant celebratory confetti & gold starburst!
     const colors = [
       "#facc15",
       "#22c55e",
@@ -392,12 +437,10 @@ function buildParticles(
       const speed = 78 + (i % 4) * 34;
       const vx = Math.cos(angle) * speed;
       const vy = Math.sin(angle) * speed - 48;
-      const px = impactX + vx * t;
-      const py = impactY + vy * t + 135 * t * t;
       particles.push({
         id: i,
-        x: px,
-        y: py,
+        x: impactX + vx * t,
+        y: impactY + vy * t + 135 * t * t,
         size: i % 3 === 0 ? 8.5 : 6.5,
         color: colors[i % colors.length],
         opacity: Math.max(0, 1 - t * 1.05),
@@ -406,18 +449,15 @@ function buildParticles(
       });
     }
   } else if (kick.outcome === 2) {
-    // Crossbar clang: hot metallic golden-white sparks!
     const colors = ["#ffffff", "#fef08a", "#facc15", "#fb923c"];
     const count = 12;
     for (let i = 0; i < count; i++) {
       const angle = -Math.PI + (i / (count - 1)) * Math.PI * 1.4 - 0.2;
       const speed = 95 + (i % 3) * 42;
-      const px = impactX + Math.cos(angle) * speed * t;
-      const py = impactY + Math.sin(angle) * speed * t + 180 * t * t;
       particles.push({
         id: i,
-        x: px,
-        y: py,
+        x: impactX + Math.cos(angle) * speed * t,
+        y: impactY + Math.sin(angle) * speed * t + 180 * t * t,
         size: 5 + (i % 3) * 1.8,
         color: colors[i % colors.length],
         opacity: Math.max(0, 1 - t * 1.35),
@@ -426,18 +466,15 @@ function buildParticles(
       });
     }
   } else {
-    // Save: sharp white-cyan glove parry burst!
     const colors = ["#ffffff", "#dbeafe", "#facc15"];
     const count = 10;
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2;
       const speed = 64 + (i % 3) * 26;
-      const px = impactX + Math.cos(angle) * speed * t;
-      const py = impactY + Math.sin(angle) * speed * t + 65 * t * t;
       particles.push({
         id: i,
-        x: px,
-        y: py,
+        x: impactX + Math.cos(angle) * speed * t,
+        y: impactY + Math.sin(angle) * speed * t + 65 * t * t,
         size: 5.5,
         color: colors[i % colors.length],
         opacity: Math.max(0, 1 - t * 1.45),
@@ -458,9 +495,9 @@ export function computeShotFrame(
   const flightMs = getFlightDurationMs(kick);
   const { endX, endY, ctrlX, ctrlY, isPanenka, isBlast } =
     getShotEndpoints(kick);
+  const target = GOAL_TARGETS[(kick.aim as AimZone) ?? 2] ?? GOAL_TARGETS[2];
   const keeper = computeKeeperDive(kick, elapsedMs, flightMs);
 
-  // Classic Flash striker cleat swing (0..220ms)
   const bootVisible = !reducedMotion && elapsedMs >= 0 && elapsedMs <= 230;
   let boot: BootSwingFrame = {
     visible: false,
@@ -472,7 +509,6 @@ export function computeShotFrame(
   };
   if (bootVisible) {
     const bu = clamp01(elapsedMs / 230);
-    // Impact occurs right near bu = 0.25
     const swing = easeOutCubic(bu);
     boot = {
       visible: true,
@@ -486,7 +522,6 @@ export function computeShotFrame(
 
   const divotProgress = clamp01(elapsedMs / 320);
 
-  // FLIGHT PHASE (0 .. flightMs)
   if (elapsedMs < flightMs) {
     const rawU = clamp01(elapsedMs / flightMs);
     const u = isBlast
@@ -499,7 +534,6 @@ export function computeShotFrame(
     const ballY = quadBezier(BALL_ORIGIN.y, ctrlY, endY, u);
     const baseScale = lerp(1.0, 0.46, Math.pow(u, 0.88));
 
-    // Launch squash-and-stretch impulse
     const launchStretch =
       rawU < 0.18 ? Math.sin((rawU / 0.18) * Math.PI) * (isBlast ? 0.18 : 0.1) : 0;
     const ballScaleX = baseScale * (1 - launchStretch * 0.5);
@@ -508,12 +542,10 @@ export function computeShotFrame(
     const spinRate = isBlast ? 820 : isPanenka ? -280 : 560;
     const ballRotDeg = rawU * spinRate;
 
-    // Ground shadow strictly tracks the grass plane beneath the ball
     const groundY = lerp(BALL_ORIGIN.y + 30, GOAL_LINE_Y + 4, u);
     const altitude = Math.max(0, groundY - ballY);
     const altFactor = clamp01(altitude / 260);
 
-    // Curved fading comet trail behind the flying ball
     const trail: TrailSample[] = [];
     if (!reducedMotion && rawU > 0.04) {
       const steps = isBlast ? 7 : 5;
@@ -575,7 +607,6 @@ export function computeShotFrame(
     };
   }
 
-  // POST-IMPACT PHYSICS PHASE (elapsedMs >= flightMs)
   const afterMs = elapsedMs - flightMs;
   const afterSec = afterMs / 1000;
   const impactProgress = clamp01(afterMs / 1500);
@@ -606,7 +637,6 @@ export function computeShotFrame(
   let crossbarShakeY = 0;
   let goalFlashOpacity = 0;
 
-  // Impact contact ring right at collision
   const ringU = clamp01(afterMs / 360);
   const impactRing = {
     visible: !reducedMotion && afterMs < 360,
@@ -622,23 +652,23 @@ export function computeShotFrame(
           : "#ffffff",
   };
 
+  const sideDir =
+    target.side === "left" ? -1 : target.side === "right" ? 1 : 0;
+
   if (kick.outcome === 0) {
-    // GOAL: ball slams back net, net billows with damped spring, then ball drops & bounces on grass inside goal!
     const netOsc =
       afterMs < 900
         ? Math.sin(afterSec * 24) * Math.exp(-afterSec * 4.8)
         : 0;
-    const cornerDir = kick.aim === 0 ? -1 : kick.aim === 2 ? 1 : 0;
     netRipple = {
       active: afterMs < 950,
       bulgeX: endX,
       bulgeY: endY,
       intensity: netOsc,
-      skewDeg: cornerDir * netOsc * 3.8,
+      skewDeg: sideDir * netOsc * 3.8,
       scaleY: 1 + Math.abs(netOsc) * 0.045,
     };
 
-    // Subtle celebration flash + micro-shake on Fierrazo goal
     goalFlashOpacity =
       !reducedMotion && afterMs < 260 ? (1 - afterMs / 260) * 0.24 : 0;
     if (!reducedMotion && isBlast && afterMs < 240) {
@@ -647,9 +677,8 @@ export function computeShotFrame(
       screenShakeY = Math.cos(afterMs * 0.11) * 3.5 * damp;
     }
 
-    // Ball nestles slightly inward into net then drops with 2 damped turf bounces
     const floorY = 342;
-    const driftDir = kick.aim === 0 ? 1 : kick.aim === 2 ? -1 : 0.35;
+    const driftDir = sideDir === -1 ? 1 : sideDir === 1 ? -1 : 0.35;
     ballX = endX + driftDir * Math.min(34, afterSec * 38);
 
     const dropSpan = Math.max(8, floorY - endY);
@@ -674,7 +703,6 @@ export function computeShotFrame(
       }
     }
 
-    // Brief net squash at very start of impact
     const squash = afterMs < 110 ? Math.sin((afterMs / 110) * Math.PI) * 0.16 : 0;
     ballScaleX = 0.42 * (1 + squash);
     ballScaleY = 0.42 * (1 - squash);
@@ -686,13 +714,10 @@ export function computeShotFrame(
     shadowScale = 0.42 * (1 - clamp01(alt / 180) * 0.35);
     shadowOpacity = 0.35 * (1 - clamp01(alt / 180) * 0.5);
   } else if (kick.outcome === 1) {
-    // SAVE: ball hits gloves and deflects outward & diagonally across the penalty box!
-    const deflectDir = kick.aim === 0 ? -1 : kick.aim === 2 ? 1 : -0.75;
+    const deflectDir = sideDir !== 0 ? sideDir : -0.75;
     const vx = deflectDir * 245;
     const vy0 = -165;
     const gravity = 820;
-
-    // Bounce once on turf at y = 408
     const floorY = 408;
     const rawY = endY + vy0 * afterSec + 0.5 * gravity * afterSec * afterSec;
     ballX = endX + vx * Math.min(afterSec, 1.05);
@@ -700,9 +725,9 @@ export function computeShotFrame(
     if (rawY <= floorY) {
       ballY = rawY;
     } else {
-      // Approximate bounce moment
       const tHit =
-        (-vy0 + Math.sqrt(vy0 * vy0 + 2 * gravity * Math.max(0, floorY - endY))) /
+        (-vy0 +
+          Math.sqrt(vy0 * vy0 + 2 * gravity * Math.max(0, floorY - endY))) /
         gravity;
       const b1 = Math.max(0, afterSec - tHit);
       const vBounce = (vy0 + gravity * tHit) * 0.48;
@@ -729,8 +754,7 @@ export function computeShotFrame(
       screenShakeX = deflectDir * Math.sin(afterMs * 0.1) * 4 * d;
     }
   } else {
-    // CROSSBAR CLANG (outcome === 2): explosive metallic shake + high upward ricochet!
-    const bounceDir = kick.aim === 0 ? -1 : kick.aim === 2 ? 1 : 0.5;
+    const bounceDir = sideDir !== 0 ? sideDir : 0.5;
     ballX = endX + bounceDir * 155 * afterSec;
     ballY = endY - 310 * afterSec + 680 * afterSec * afterSec;
     const ricochetScale = lerp(0.46, 0.62, clamp01(afterSec / 0.75));

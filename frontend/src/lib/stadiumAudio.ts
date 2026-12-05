@@ -315,3 +315,91 @@ export function playShotOutcomeSound(
     groan.stop(now + 0.6);
   });
 }
+
+// =========================================================
+// Subtle Stadium Crowd Ambience Bed & Mobile Haptics
+// =========================================================
+
+let ambienceNode: AudioBufferSourceNode | null = null;
+let ambienceGain: GainNode | null = null;
+
+/**
+ * Gently starts or stops a low-volume, warm night-stadium crowd hum
+ * whenever sound is enabled.
+ */
+export function setStadiumAmbience(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  if (!enabled) {
+    if (ambienceGain && sharedCtx) {
+      try {
+        ambienceGain.gain.setTargetAtTime(0.0001, sharedCtx.currentTime, 0.12);
+      } catch {
+        // Ignore fade errors
+      }
+    }
+    return;
+  }
+
+  const graph = ensureGraph();
+  if (!graph) return;
+  const { ctx, bus } = graph;
+
+  const startLoop = () => {
+    try {
+      if (!ambienceNode) {
+        const src = ctx.createBufferSource();
+        src.buffer = getWhiteNoiseBuffer(ctx);
+        src.loop = true;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.setValueAtTime(340, ctx.currentTime);
+        filter.Q.setValueAtTime(1.1, ctx.currentTime);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(0.045, ctx.currentTime + 0.6);
+
+        src.connect(filter);
+        filter.connect(gain);
+        gain.connect(bus);
+        src.start();
+
+        ambienceNode = src;
+        ambienceGain = gain;
+      } else if (ambienceGain) {
+        ambienceGain.gain.setTargetAtTime(0.045, ctx.currentTime, 0.25);
+      }
+    } catch {
+      // Ignore browser autoplay blocks
+    }
+  };
+
+  if (ctx.state === "running") {
+    startLoop();
+  } else {
+    void ctx.resume().then(startLoop).catch(() => {});
+  }
+}
+
+/**
+ * Tactile mobile vibration feedback (`navigator.vibrate`) synchronized with shots & impacts.
+ */
+export function triggerHaptic(
+  kind: "kick" | "goal" | "saved" | "post"
+): void {
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.vibrate !== "function"
+  ) {
+    return;
+  }
+  try {
+    if (kind === "kick") navigator.vibrate(18);
+    else if (kind === "goal") navigator.vibrate([28, 45, 55]);
+    else if (kind === "post") navigator.vibrate([40, 25, 40, 25, 25]);
+    else navigator.vibrate(32);
+  } catch {
+    // Ignore unsupported platforms
+  }
+}

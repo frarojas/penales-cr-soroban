@@ -1,0 +1,20 @@
+{
+  "name": "Tanda de Penales CR · Stellar Soroban",
+  "short_name": "Penales CR",
+  "description": "Minijuego de 5 penales on-chain en Stellar Soroban Testnet con 5 zonas de remate, Modo Keylor (1.5x), Lobby 1v1 y logros en cadena.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "es-CR",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

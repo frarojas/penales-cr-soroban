@@ -1,9 +1,9 @@
-use soroban_sdk::{Address, Env, Vec};
+use soroban_sdk::{Address, Env, String, Vec};
 
 use crate::ttl::{
     DataKey, CAREER_TTL_EXTEND, CAREER_TTL_THRESHOLD, DUEL_TTL_EXTEND, DUEL_TTL_THRESHOLD,
-    INSTANCE_TTL_EXTEND, INSTANCE_TTL_THRESHOLD, RECAP_TTL_EXTEND, RECAP_TTL_THRESHOLD,
-    SERIES_TTL_EXTEND, SERIES_TTL_THRESHOLD,
+    INSTANCE_TTL_EXTEND, INSTANCE_TTL_THRESHOLD, MAX_OPEN_DUELS, RECAP_TTL_EXTEND,
+    RECAP_TTL_THRESHOLD, SERIES_TTL_EXTEND, SERIES_TTL_THRESHOLD,
 };
 use crate::types::{
     ActiveSeries, DuelMatch, GlobalStats, LastRecap, LeaderboardEntry, PlayerCareer,
@@ -19,6 +19,9 @@ pub fn write_config(env: &Env, token: &Address, entry_fee: i128) {
     env.storage().instance().set(&DataKey::Token, token);
     env.storage().instance().set(&DataKey::EntryFee, &entry_fee);
     env.storage().instance().set(&DataKey::NextDuelId, &1u64);
+    env.storage()
+        .instance()
+        .set(&DataKey::OpenDuels, &Vec::<u64>::new(env));
 }
 
 pub fn read_token(env: &Env) -> Address {
@@ -45,6 +48,36 @@ pub fn next_duel_id(env: &Env) -> u64 {
         .instance()
         .set(&DataKey::NextDuelId, &current.saturating_add(1));
     current
+}
+
+pub fn read_open_duel_ids(env: &Env) -> Vec<u64> {
+    env.storage()
+        .instance()
+        .get(&DataKey::OpenDuels)
+        .unwrap_or_else(|| Vec::new(env))
+}
+
+pub fn add_open_duel_id(env: &Env, duel_id: u64) {
+    let existing = read_open_duel_ids(env);
+    let mut updated = Vec::new(env);
+    updated.push_back(duel_id);
+    for id in existing.iter() {
+        if id != duel_id && updated.len() < MAX_OPEN_DUELS {
+            updated.push_back(id);
+        }
+    }
+    env.storage().instance().set(&DataKey::OpenDuels, &updated);
+}
+
+pub fn remove_open_duel_id(env: &Env, duel_id: u64) {
+    let existing = read_open_duel_ids(env);
+    let mut updated = Vec::new(env);
+    for id in existing.iter() {
+        if id != duel_id {
+            updated.push_back(id);
+        }
+    }
+    env.storage().instance().set(&DataKey::OpenDuels, &updated);
 }
 
 pub fn read_stats(env: &Env) -> GlobalStats {
@@ -120,6 +153,8 @@ pub fn read_career(env: &Env, player: &Address) -> PlayerCareer {
         .get(&key)
         .unwrap_or_else(|| PlayerCareer {
             player: player.clone(),
+            nickname: String::from_str(env, ""),
+            badges: 0,
             series_played: 0,
             series_won: 0,
             total_goals: 0,

@@ -1,0 +1,145 @@
+import * as StellarSdk from "@stellar/stellar-sdk";
+import {
+  CONTRACT_ID,
+  TESTNET_RPC_URL,
+  shortenAddress,
+  stroopsToXlm,
+} from "./penalesContract";
+
+export interface OnChainActivityItem {
+  id: string;
+  ledger: number;
+  kind: "pot" | "settled" | "duel_ready" | "duel_resolved" | "nickname" | "kick";
+  headline: string;
+  detail: string;
+  txHash?: string;
+}
+
+function safeNative(scVal: StellarSdk.xdr.ScVal): unknown {
+  try {
+    return StellarSdk.scValToNative(scVal);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches recent typed `#[contractevent]` logs directly from Stellar Soroban Testnet RPC
+ * (`server.getEvents`) for our deployed contract — showcasing real on-chain indexability!
+ */
+export async function fetchRecentOnChainActivity(
+  limit = 8
+): Promise<OnChainActivityItem[]> {
+  try {
+    const server = new StellarSdk.rpc.Server(TESTNET_RPC_URL);
+    const latest = await server.getLatestLedger();
+    // Look back ~10,000 ledgers (~14 hours) to stay well within RPC retention limits
+    const startLedger = Math.max(1, latest.sequence - 10_000);
+
+    const res = await server.getEvents({
+      startLedger,
+      filters: [
+        {
+          type: "contract",
+          contractIds: [CONTRACT_ID],
+        },
+      ],
+      limit: 40,
+    });
+
+    const items: OnChainActivityItem[] = [];
+
+    for (const ev of res.events) {
+      const topic0 = ev.topic?.[0] ? String(safeNative(ev.topic[0]) ?? "") : "";
+      const topic1 = ev.topic?.[1] ? safeNative(ev.topic[1]) : null;
+      const val = ev.value ? (safeNative(ev.value) as Record<string, unknown> | null) : null;
+      const txHash = (ev as unknown as { txHash?: string }).txHash;
+
+      if (topic0 === "pot_seeded" && val) {
+        const funder = typeof topic1 === "string" ? shortenAddress(topic1, 4, 4) : "Sponsor";
+        const amount = stroopsToXlm(BigInt(String(val.amount ?? 0)));
+        const total = stroopsToXlm(BigInt(String(val.pot_total ?? 0)));
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "pot",
+          headline: `${funder} sumó +${amount.toFixed(2)} XLM al Pozo`,
+          detail: `Pozo acumulado: ${total.toFixed(2)} XLM`,
+          txHash,
+        });
+      } else if (topic0 === "series_settled" && val) {
+        const player = typeof topic1 === "string" ? shortenAddress(topic1, 4, 4) : "Jugador";
+        const goals = Number(val.goals ?? 0);
+        const score = Number(val.score ?? 0);
+        const diff = Number(val.difficulty ?? 0) === 1 ? "Modo Keylor" : "Mejenga";
+        const payout = stroopsToXlm(BigInt(String(val.payout ?? 0)));
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "settled",
+          headline: `${player} cerró ${goals}/5 (${score} pts · ${diff})`,
+          detail:
+            payout > 0
+              ? `Cobró +${payout.toFixed(2)} XLM en Testnet`
+              : goals === 5
+                ? "¡Trofeo 5/5 Oro desbloqueado!"
+                : "Récord registrado en Persistent::Career",
+          txHash,
+        });
+      } else if (topic0 === "duel_ready" && val) {
+        const duelId = String(topic1 ?? val.duel_id ?? "?");
+        const creator =
+          typeof val.creator === "string" ? shortenAddress(val.creator, 4, 4) : "Creador";
+        const goals = Number(val.creator_goals ?? 0);
+        const stake = stroopsToXlm(BigInt(String(val.stake ?? 0)));
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "duel_ready",
+          headline: `Duelo #${duelId} abierto por ${creator} (${goals}/5)`,
+          detail:
+            stake > 0
+              ? `Apuesta: ${stake.toFixed(2)} XLM · Esperando retador`
+              : "Duelo amistoso 0 XLM · Esperando retador",
+          txHash,
+        });
+      } else if (topic0 === "duel_resolved" && val) {
+        const duelId = String(topic1 ?? val.duel_id ?? "?");
+        const isTie = Boolean(val.is_tie);
+        const winner =
+          typeof val.winner === "string" ? shortenAddress(val.winner, 4, 4) : null;
+        const total = stroopsToXlm(BigInt(String(val.total_payout ?? 0)));
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "duel_resolved",
+          headline: isTie
+            ? `Duelo #${duelId} terminó en empate`
+            : `${winner ?? "Ganador"} ganó el Duelo #${duelId}`,
+          detail:
+            total > 0
+              ? isTie
+                ? "Apuestas devueltas a ambos jugadores"
+                : `Premio cobrado: +${total.toFixed(2)} XLM`
+              : "Duelo amistoso resuelto en Soroban",
+          txHash,
+        });
+      } else if (topic0 === "nickname_updated" && val) {
+        const player = typeof topic1 === "string" ? shortenAddress(topic1, 4, 4) : "Jugador";
+        const nick = String(val.nickname ?? "");
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "nickname",
+          headline: `${player} estrenó alias "${nick}"`,
+          detail: "Perfil actualizado en Persistent::Career",
+          txHash,
+        });
+      }
+    }
+
+    return items.reverse().slice(0, limit);
+  } catch {
+    return [];
+  }
+}

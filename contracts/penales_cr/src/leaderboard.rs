@@ -18,6 +18,8 @@ pub fn sync_leaderboard(env: &Env, career: &PlayerCareer) {
     let current = read_board(env);
     let candidate = LeaderboardEntry {
         player: career.player.clone(),
+        nickname: career.nickname.clone(),
+        badges: career.badges,
         best_score: career.best_score,
         total_goals: career.total_goals,
         series_won: career.series_won,
@@ -51,4 +53,22 @@ pub fn sync_leaderboard(env: &Env, career: &PlayerCareer) {
     }
 
     write_board(env, &updated);
+}
+
+/// Refreshes a player's nickname & badges in the Top-5 board ONLY if they already rank on it.
+pub fn sync_leaderboard_profile(env: &Env, career: &PlayerCareer) {
+    let current = read_board(env);
+    let mut changed = false;
+    let mut updated: Vec<LeaderboardEntry> = Vec::new(env);
+    for mut entry in current.iter() {
+        if entry.player == career.player {
+            entry.nickname = career.nickname.clone();
+            entry.badges = career.badges;
+            changed = true;
+        }
+        updated.push_back(entry);
+    }
+    if changed {
+        write_board(env, &updated);
+    }
 }

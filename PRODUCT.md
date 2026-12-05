@@ -12,7 +12,7 @@ Judges, mentors, and fellow builders of the Pura Vida Stellar Soroban Bootcamp e
 
 ## Product Purpose
 
-**Tanda de Penales CR** is an on-chain 5-penalty shootout game on Stellar Soroban where players pick aim (`Izquierda`, `Centro / Panenka`, `Derecha`) and shot style (`Colocado` or `Fierrazo`) against an on-chain goalkeeper to score goals, earn permanent `5/5 Oro` trophies, climb the Top 5 leaderboard, and compete for a community Testnet XLM prize pot. Success means any player immediately grasps what to click next, experiences genuine football tension on every kick, and can inspect the live 3-tier TTL architecture without technical jargon getting in the way of the game.
+**Tanda de Penales CR** is an on-chain 5-penalty shootout game on Stellar Soroban where players pick among 5 real goalmouth zones (`Ángulo Izq`, `Raso Izq`, `Panenka`, `Ángulo Der`, `Raso Der`) and shot style (`Colocado` or `Fierrazo`) against an on-chain goalkeeper to score goals, unlock 6 persistent achievement badges, register a custom nickname, climb the Top 5 leaderboard, challenge friends via an Open 1v1 PvP Duels Lobby, and compete for a community Testnet XLM prize pot. Success means any player immediately grasps what to click next, experiences genuine football tension on every kick, and can inspect the live 3-tier TTL architecture without technical jargon getting in the way of the game.
 
 ## Positioning
 
@@ -24,9 +24,9 @@ Used in desktop and mobile browsers via GitHub Pages (`https://frarojas.github.i
 
 ## Capabilities and Constraints
 
-- **Live Testnet v3 contract with Session Keys, Auto-Settle, Difficulty & 1v1 PvP Duels:** Deployed `PenalesCrContract` (`CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU`) and Testnet Native XLM SAC (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). `start_series(player, with_pot, difficulty, session_key)` and `create_duel` / `accept_duel` require one player wallet signature and delegate popup-free `kick()` execution with explicit `session_expires_ledger` enforcement and deterministic auto-settlement on kick #5 (inline for 0-XLM matches, silent session-key `settle_series()` chain for XLM matches).
-- **Multi-mode economy & tactical keeper:** `Práctica Libre` (zero wallet JS until connect), `Modo Libre` (`0 XLM`), `Modo Pozo` (`1 XLM` entry paying `1.0x`/`1.5x`/`50%` pot), and `Duelo 1v1` (shareable `?duel=<id>` PvP matches with escrowed XLM), across `Mejenga` and `Modo Keylor (1.5x pts)` tactical keeper difficulties.
-- **Deterministic 3-stage match lifecycle:** Open a 5-kick series (`start_series`), take each of the 5 penalties (`kick` with `aim` `0|1|2` and `power` `0|1`), and settle the completed series (`settle_series`), plus optional `forfeit_series` and `seed_pot` (`+5 XLM`).
+- **Live Testnet v4 contract with 5-Zone Engine, Open 1v1 Lobby, Aliases, 6 Badges, Session Keys & Auto-Settle:** Deployed `PenalesCrContract` (`CBISUZG36NJ6NHC3GNWOS3H2FACFGBHYOWOA3XRANN4YDEAPP5OGZTWE`) and Testnet Native XLM SAC (`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`). `start_series(player, with_pot, difficulty, session_key)` and `create_duel` / `accept_duel` require one player wallet signature and delegate popup-free `kick()` execution (`aim: 0..=4`, `power: 0|1`) with explicit `session_expires_ledger` enforcement and deterministic auto-settlement on kick #5 (inline for 0-XLM matches, silent session-key `settle_series()` chain for XLM matches).
+- **Multi-mode economy, Lobby & tactical keeper:** `Práctica Libre` (zero wallet JS until connect), `Modo Libre` (`0 XLM`), `Modo Pozo` (`1 XLM` entry paying `1.0x`/`1.5x`/`50%` pot), and `Duelo 1v1` (shareable `?duel=<id>` PvP matches + `Instance::OpenDuels` bounded live lobby), across `Mejenga` and `Modo Keylor (1.5x pts)` tactical keeper difficulties.
+- **Persistent identity & live RPC telemetry:** `set_nickname(player, nickname)` (`2..=16` bytes) and 6 on-chain achievement badges (`badges: u32`) stored in `Persistent::Career`, paired with a live `server.getEvents()` activity feed and OpenGraph/PWA sharing metadata.
 - **Secondary live TTL inspector:** Real `liveUntilLedgerSeq` countdowns for `Temporary::Series` (~48h), `Temporary::Recap` (~24h), `Persistent::Career` (~120d), and `Instance` (~30d) must remain available and verifiable for Bootcamp evaluation, positioned below the fold or in an expandable inspector so the pitch stays center stage.
 - **Deployment & language:** Spanish with natural Costa Rican football phrasing (*pateá, elegí, atajada, travesaño, fierrazo*); static SPA built from `frontend/` and published to GitHub Pages from branch `main`.
 
@@ -37,7 +37,7 @@ Used in desktop and mobile browsers via GitHub Pages (`https://frarojas.github.i
 
 ## Evidence on Hand
 
-- Live Stellar Testnet v3 contract `CD23FE7UY4IPCTZCW3NBCAEZZX3UOCBZIFHSHUEUX73EXLLWB7DKNAOU` (deploy tx `7c55f0df0fb3d0522a88830112ffafe9bc720278c207976ca3a4d10c06e3f4a7`), seeded 15.00 XLM prize pot (`seed_pot` tx `ab4c72419ba18bdad03c8f228a6399811969316dfdc011696331cc39bff82a7a`), and 7/7 passing Rust Soroban unit tests including deterministic kick #5 footprint separation, pot+escrow accounting invariants, explicit session-key expiry, Modo Keylor, and 1v1 PvP duels.
+- Live Stellar Testnet v4 contract `CBISUZG36NJ6NHC3GNWOS3H2FACFGBHYOWOA3XRANN4YDEAPP5OGZTWE` (deploy tx `dabbca5706e55af64d3d6bf6de2362c6106b88f593b35229cbef838e25ee284c`), seeded 15.00 XLM prize pot (`seed_pot` tx `de8fead1a00ac50dc0715bddfcb2684f24a7f80fd23bbccaf8eb5a8fda1b5986`), and 27 passing Rust Soroban unit tests covering 5-zone physics, open duels lobby pruning, nicknames, 6 achievement badges, pot+escrow accounting invariants, explicit session-key expiry, Modo Keylor, and 1v1 PvP duels.
 - Live Soroban RPC ledger queries in `frontend/src/lib/ttlInspector.ts` and typed contract transactions in `frontend/src/lib/penalesContract.ts`.
 - All XLM figures are Stellar Testnet assets; no real-money wagering, commercial endorsements, or fabricated player testimonials exist or may be claimed.
 

@@ -32,6 +32,7 @@ import {
   kickPenaltyTx,
   makeKeypairSigner,
   seedPrizePotTx,
+  setNicknameTx,
   settleSeriesTx,
   shortenAddress,
   startSeriesTx,
@@ -51,16 +52,26 @@ import {
   type LiveTtlSnapshot,
 } from "./lib/ttlInspector";
 import {
+  fetchRecentOnChainActivity,
+  type OnChainActivityItem,
+} from "./lib/activityFeed";
+import {
   installGlobalAudioUnlock,
   playKickStrikeSound,
   playShotOutcomeSound,
   playWhistleSound,
+  setStadiumAmbience,
+  triggerHaptic,
   unlockStadiumAudio,
 } from "./lib/stadiumAudio";
 import { useStellarWallet } from "./hooks/useStellarWallet";
 import { PitchArena } from "./components/PitchArena";
 import { TtlMonitorPanel } from "./components/TtlMonitorPanel";
-import { CareerAndLeaderboard } from "./components/CareerAndLeaderboard";
+import {
+  CareerAndLeaderboard,
+  type LeaderboardRow,
+} from "./components/CareerAndLeaderboard";
+import { LiveClubhouseFeed } from "./components/LiveClubhouseFeed";
 import {
   MatchSummaryModal,
   type MatchSummaryData,
@@ -81,8 +92,14 @@ interface WarmupSeriesState {
   streak: number;
 }
 
+function aimSide(aim: number): 0 | 1 | 2 {
+  if (aim === 0 || aim === 1) return 0; // Left
+  if (aim === 2) return 1; // Center
+  return 2; // Right (3, 4)
+}
+
 /**
- * Mirrors the on-chain Soroban `engine.rs` physics, adaptive tactical keeper reads,
+ * Mirrors the on-chain Soroban v4 `engine.rs` 5-zone physics, adaptive tactical keeper reads,
  * and Modo Keylor (1.5x score) rules for instant Práctica Libre play.
  */
 function simulateWarmupKick(
@@ -94,7 +111,7 @@ function simulateWarmupKick(
 ): { record: RawKickRecord; nextStreak: number } {
   const kickNumber = priorKicks.length + 1;
   const readRoll = Math.floor(Math.random() * 100) + 1;
-  const fallback = Math.floor(Math.random() * 3);
+  const fallback = Math.floor(Math.random() * 5);
 
   let keeperDive = fallback as AimZone;
   if (priorKicks.length >= 2) {
@@ -103,43 +120,68 @@ function simulateWarmupKick(
     if (last === prev) {
       const readPct = difficulty === 1 ? 70 : 52;
       keeperDive = (
-        readRoll <= readPct ? last : (last + 1 + (fallback % 2)) % 3
+        readRoll <= readPct ? last : (last + 1 + (fallback % 4)) % 5
       ) as AimZone;
     }
   } else if (difficulty === 1 && priorKicks.length >= 1) {
     const last = priorKicks[priorKicks.length - 1].aim;
     keeperDive = (
-      readRoll <= 46 ? last : (last + 1 + (fallback % 2)) % 3
+      readRoll <= 42 ? last : (last + 1 + (fallback % 4)) % 5
     ) as AimZone;
   }
 
   const roll = Math.floor(Math.random() * 100) + 1;
-  const sameZone = aim === keeperDive;
+  const exactMatch = aim === keeperDive;
+  const sameSideDiffHeight = !exactMatch && aimSide(aim) === aimSide(keeperDive);
+  const placedBase = aim === 2 ? 125 : aim === 0 || aim === 3 ? 115 : 100;
   let outcome: 0 | 1 | 2 = 1;
   let basePoints = 0;
 
   if (power === 0) {
-    if (sameZone || (difficulty === 1 && roll > 90)) {
+    if (exactMatch) {
+      outcome = 1;
+    } else if (sameSideDiffHeight) {
+      const stretchSave = difficulty === 1 ? 34 : 22;
+      if (roll <= stretchSave) {
+        outcome = 1;
+      } else {
+        outcome = 0;
+        basePoints = placedBase;
+      }
+    } else if (difficulty === 1 && roll > 92) {
       outcome = 1;
     } else {
       outcome = 0;
-      basePoints = aim === 1 ? 120 : 100;
+      basePoints = placedBase;
     }
   } else {
-    const handBreak = difficulty === 1 ? 25 : 40;
-    const onTarget = difficulty === 1 ? 82 : 85;
-    if (sameZone) {
+    if (exactMatch) {
+      const handBreak = difficulty === 1 ? 24 : 38;
       if (roll <= handBreak) {
         outcome = 0;
         basePoints = 160;
       } else {
         outcome = 1;
       }
-    } else if (roll <= onTarget) {
-      outcome = 0;
-      basePoints = 160;
+    } else if (sameSideDiffHeight) {
+      const saveCut = difficulty === 1 ? 18 : 10;
+      const postCut = difficulty === 1 ? 88 : 90;
+      if (roll <= saveCut) {
+        outcome = 1;
+      } else if (roll > postCut) {
+        outcome = 2;
+      } else {
+        outcome = 0;
+        basePoints = 160;
+      }
     } else {
-      outcome = 2;
+      const onTarget = difficulty === 1 ? 82 : 86;
+      if (roll <= onTarget) {
+        outcome = 0;
+        basePoints = 160;
+      } else {
+        outcome = 2;
+      }
     }
   }
 
@@ -216,15 +258,10 @@ export function App() {
   const [entryFeeXlm, setEntryFeeXlm] = useState<number>(1);
   const [totalSeries, setTotalSeries] = useState<number | null>(null);
   const [totalGoals, setTotalGoals] = useState<number | null>(null);
-  const [leaderboard, setLeaderboard] = useState<
-    Array<{
-      player: string;
-      bestScore: number;
-      totalGoals: number;
-      seriesWon: number;
-      perfectFives: number;
-    }>
-  >([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
+  const [openDuels, setOpenDuels] = useState<RawDuelMatch[]>([]);
+  const [activityItems, setActivityItems] = useState<OnChainActivityItem[]>([]);
+  const [isLoadingFeed, setIsLoadingFeed] = useState(true);
 
   const [activeSeries, setActiveSeries] = useState<RawActiveSeries | null>(null);
   const [lastRecap, setLastRecap] = useState<RawLastRecap | null>(null);
@@ -232,7 +269,7 @@ export function App() {
   const [lastKick, setLastKick] = useState<RawKickRecord | null>(null);
   const [shotSeq, setShotSeq] = useState<number>(0);
 
-  const [selectedAim, setSelectedAim] = useState<AimZone>(2);
+  const [selectedAim, setSelectedAim] = useState<AimZone>(3);
   const [selectedPower, setSelectedPower] = useState<ShotPowerMode>(0);
 
   const [accountFunded, setAccountFunded] = useState<boolean | null>(null);
@@ -247,11 +284,18 @@ export function App() {
   useEffect(() => {
     installGlobalAudioUnlock();
     return () => {
+      setStadiumAmbience(false);
       if (summaryTimerRef.current) {
         window.clearTimeout(summaryTimerRef.current);
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (muted) {
+      setStadiumAmbience(false);
+    }
+  }, [muted]);
 
   const scheduleSummaryModal = useCallback((data: MatchSummaryData) => {
     if (summaryTimerRef.current) {
@@ -272,28 +316,47 @@ export function App() {
         // Ignore storage restrictions
       }
       if (!next) {
+        setStadiumAmbience(true);
         playWhistleSound(false);
+      } else {
+        setStadiumAmbience(false);
       }
       return next;
     });
   };
+
+  const refreshFeed = useCallback(async () => {
+    setIsLoadingFeed(true);
+    try {
+      const items = await fetchRecentOnChainActivity(8);
+      setActivityItems(items);
+    } catch {
+      // Keep last known feed items if RPC fails
+    } finally {
+      setIsLoadingFeed(false);
+    }
+  }, []);
 
   const refreshAll = useCallback(
     async (playerAddr?: string | null, duelToLoad?: bigint | null) => {
       const addr = playerAddr ?? wallet.address;
       const targetDuelId = duelToLoad ?? urlDuelId;
       setIsLoadingTtl(true);
+      setIsLoadingFeed(true);
       try {
-        const [arena, ttl, fetchedDuel] = await Promise.all([
+        const [arena, ttl, fetchedDuel, recentEvents] = await Promise.all([
           fetchArenaOverview(),
           inspectContractTtls(addr),
           targetDuelId ? fetchDuel(targetDuelId).catch(() => null) : Promise.resolve(null),
+          fetchRecentOnChainActivity(8).catch(() => [] as OnChainActivityItem[]),
         ]);
         setPrizePotXlm(arena.prizePotXlm);
         setEntryFeeXlm(arena.entryFeeXlm);
         setTotalSeries(arena.totalSeries);
         setTotalGoals(arena.totalGoals);
         setLeaderboard(arena.leaderboard);
+        setOpenDuels(arena.openDuels);
+        setActivityItems(recentEvents);
         setOverviewLoaded(true);
         setTtlSnapshot(ttl);
         if (fetchedDuel) {
@@ -339,6 +402,7 @@ export function App() {
         // Keep honest state when RPC is unreachable
       } finally {
         setIsLoadingTtl(false);
+        setIsLoadingFeed(false);
       }
     },
     [wallet.address, urlDuelId]
@@ -601,6 +665,7 @@ export function App() {
     powerOverride?: ShotPowerMode
   ) => {
     unlockStadiumAudio();
+    if (!muted) setStadiumAmbience(true);
     const aim = aimOverride ?? selectedAim;
     const power = powerOverride ?? selectedPower;
     setSelectedAim(aim);
@@ -857,6 +922,44 @@ export function App() {
     } finally {
       setBusyOp(null);
     }
+  };
+
+  const handleSetNickname = async (nickname: string) => {
+    unlockStadiumAudio();
+    if (!wallet.address || busyOp) return;
+    setBusyOp("nickname");
+    setNotice(null);
+    try {
+      const { career: updatedCareer, txHash } = await setNicknameTx(
+        wallet.address,
+        nickname,
+        wallet.signTransaction
+      );
+      setCareer(updatedCareer);
+      await refreshAll(wallet.address);
+      setNotice({
+        kind: "success",
+        text: `¡Apodo "${updatedCareer.nickname}" guardado on-chain en Stellar Testnet!`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo guardar el apodo en Soroban.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleJoinLobbyDuel = (duel: RawDuelMatch) => {
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    void handleAcceptDuel(duel);
   };
 
   const isWarmupActive = arenaMode === "warmup" && !activeSeries;
@@ -1131,12 +1234,16 @@ export function App() {
           onSelectAim={setSelectedAim}
           onSelectPower={setSelectedPower}
           onShoot={(aim, power) => void handleShoot(aim, power)}
-          onShotLaunch={(kick) =>
-            playKickStrikeSound(muted, kick.power === 1)
-          }
-          onShotImpact={(kick) =>
-            playShotOutcomeSound(muted, kick.outcome as 0 | 1 | 2)
-          }
+          onShotLaunch={(kick) => {
+            playKickStrikeSound(muted, kick.power === 1);
+            triggerHaptic("kick");
+          }}
+          onShotImpact={(kick) => {
+            playShotOutcomeSound(muted, kick.outcome as 0 | 1 | 2);
+            triggerHaptic(
+              kick.outcome === 0 ? "goal" : kick.outcome === 2 ? "post" : "saved"
+            );
+          }}
           isShooting={busyOp === "kick" || busyOp === "warmup-kick"}
           kicks={displayedKicks}
           lastKick={lastKick}
@@ -1475,8 +1582,21 @@ export function App() {
             totalSeries={totalSeries}
             totalGoals={totalGoals}
             isSeedingPot={busyOp === "seed"}
+            isSavingNickname={busyOp === "nickname"}
             onSeedPot={() => void handleSeedPot()}
+            onSaveNickname={(nick) => void handleSetNickname(nick)}
             onConnectWallet={() => void wallet.connect()}
+          />
+
+          <LiveClubhouseFeed
+            openDuels={openDuels}
+            activityItems={activityItems}
+            walletAddress={wallet.address}
+            isBusy={Boolean(busyOp)}
+            isLoadingFeed={isLoadingFeed}
+            onAcceptDuel={handleJoinLobbyDuel}
+            onCancelDuel={(duelId) => void handleCancelDuel(duelId)}
+            onRefreshFeed={() => void refreshFeed()}
           />
 
           <TtlMonitorPanel
@@ -1491,7 +1611,8 @@ export function App() {
         <div className="clubhouse-container clubhouse-footer__inner">
           <span>
             <strong>Tanda de Penales CR</strong> · Juego de penales on-chain en
-            Stellar Soroban Testnet (v3: Auto-Cobro · Modo Keylor · Duelos 1v1).
+            Stellar Soroban Testnet (v4: 5 Zonas · Modo Keylor · Lobby 1v1 ·
+            Logros On-Chain).
           </span>
           <nav className="clubhouse-footer__links" aria-label="Enlaces externos">
             <a href={STELLAR_LAB_URL} target="_blank" rel="noreferrer">

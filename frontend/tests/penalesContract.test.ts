@@ -2,22 +2,38 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
+  BADGE_CATALOG,
   CONTRACT_ID,
   NATIVE_XLM_SAC_ID,
   NETWORK_PASSPHRASE,
   READ_ONLY_SOURCE,
   STROOPS_PER_XLM,
+  countUnlockedBadges,
   makeKeypairSigner,
   shortenAddress,
   stroopsToXlm,
   xlmToStroops,
 } from "../src/lib/penalesContract.ts";
 
-test("configured Contract ID, Native XLM SAC ID, and read-only source are valid Stellar StrKeys", () => {
+test("configured v4 Contract ID, Native XLM SAC ID, and read-only source are valid Stellar StrKeys", () => {
+  assert.equal(
+    CONTRACT_ID,
+    "CBISUZG36NJ6NHC3GNWOS3H2FACFGBHYOWOA3XRANN4YDEAPP5OGZTWE"
+  );
   assert.equal(StellarSdk.StrKey.isValidContract(CONTRACT_ID), true);
   assert.equal(StellarSdk.StrKey.isValidContract(NATIVE_XLM_SAC_ID), true);
   assert.equal(StellarSdk.StrKey.isValidEd25519PublicKey(READ_ONLY_SOURCE), true);
   assert.equal(STROOPS_PER_XLM, 10_000_000);
+});
+
+test("BADGE_CATALOG defines 6 distinct bitmask flags and countUnlockedBadges tallies them accurately", () => {
+  assert.equal(BADGE_CATALOG.length, 6);
+  const allBits = BADGE_CATALOG.reduce((acc, b) => acc | b.bit, 0);
+  assert.equal(allBits, 0b111111);
+  assert.equal(countUnlockedBadges(0), 0);
+  assert.equal(countUnlockedBadges(1), 1);
+  assert.equal(countUnlockedBadges(0b101010), 3);
+  assert.equal(countUnlockedBadges(0b111111), 6);
 });
 
 test("stroopsToXlm and xlmToStroops convert accurately including 0 XLM friendly duels", () => {

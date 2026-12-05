@@ -1,4 +1,11 @@
-use soroban_sdk::{contracterror, contracttype, Address, Vec};
+use soroban_sdk::{contracterror, contracttype, Address, String, Vec};
+
+pub const BADGE_FIRST_WIN: u32 = 1 << 0; // Ganar tanda (>= 3 goles)
+pub const BADGE_PERFECT_FIVE: u32 = 1 << 1; // 5/5 Oro Perfecto
+pub const BADGE_KEYLOR_SLAYER: u32 = 1 << 2; // Ganar tanda en Modo Keylor
+pub const BADGE_PANENKA_ICE: u32 = 1 << 3; // Anotar gol Panenka al centro
+pub const BADGE_DUEL_CHAMP: u32 = 1 << 4; // Ganar un Duelo 1v1 on-chain
+pub const BADGE_POT_WINNER: u32 = 1 << 5; // Cobrar premio XLM del Pozo
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -18,24 +25,45 @@ pub enum Error {
     CannotSelfDuel = 12,
     DuelNotCancellable = 13,
     Unauthorized = 14,
+    InvalidNickname = 15,
 }
 
+/// 5 real target zones on the goalmouth:
+/// 0 = TopLeft (Ángulo Izq), 1 = BottomLeft (Raso Izq), 2 = Center (Panenka),
+/// 3 = TopRight (Ángulo Der), 4 = BottomRight (Raso Der).
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Aim {
-    Left = 0,
-    Center = 1,
-    Right = 2,
+    TopLeft = 0,
+    BottomLeft = 1,
+    Center = 2,
+    TopRight = 3,
+    BottomRight = 4,
 }
 
 impl Aim {
     pub fn from_u32(val: u32) -> Result<Self, Error> {
         match val {
-            0 => Ok(Aim::Left),
-            1 => Ok(Aim::Center),
-            2 => Ok(Aim::Right),
+            0 => Ok(Aim::TopLeft),
+            1 => Ok(Aim::BottomLeft),
+            2 => Ok(Aim::Center),
+            3 => Ok(Aim::TopRight),
+            4 => Ok(Aim::BottomRight),
             _ => Err(Error::InvalidAim),
         }
+    }
+
+    /// Lateral side bucket: 0 = Left, 1 = Center, 2 = Right.
+    pub fn side(self) -> u32 {
+        match self {
+            Aim::TopLeft | Aim::BottomLeft => 0,
+            Aim::Center => 1,
+            Aim::TopRight | Aim::BottomRight => 2,
+        }
+    }
+
+    pub fn is_top_corner(self) -> bool {
+        matches!(self, Aim::TopLeft | Aim::TopRight)
     }
 }
 
@@ -143,6 +171,8 @@ pub struct LastRecap {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlayerCareer {
     pub player: Address,
+    pub nickname: String,
+    pub badges: u32,
     pub series_played: u32,
     pub series_won: u32,
     pub total_goals: u32,
@@ -156,6 +186,8 @@ pub struct PlayerCareer {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LeaderboardEntry {
     pub player: Address,
+    pub nickname: String,
+    pub badges: u32,
     pub best_score: u32,
     pub total_goals: u32,
     pub series_won: u32,

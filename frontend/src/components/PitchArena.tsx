@@ -24,7 +24,7 @@ function outcomeBannerInfo(
     GOAL_TARGETS[kick.keeper_dive as AimZone]?.label ?? "Centro";
 
   if (kick.outcome === 0) {
-    const isPanenka = kick.aim === 1 && kick.power === 0;
+    const isPanenka = kick.aim === 2 && kick.power === 0;
     const isHandBreaker =
       kick.power === 1 && kick.aim === kick.keeper_dive;
     return {
@@ -274,15 +274,25 @@ export function PitchArena({
         setKeyboardAimVisible(true);
         onSelectAim(0);
         playAimTickSound(muted, selectedPower === 1);
-      } else if (e.key === "2" || e.key === "ArrowUp") {
+      } else if (e.key === "2") {
         e.preventDefault();
         setKeyboardAimVisible(true);
         onSelectAim(1);
         playAimTickSound(muted, selectedPower === 1);
-      } else if (e.key === "3" || e.key === "ArrowRight") {
+      } else if (e.key === "3" || e.key === "ArrowUp") {
         e.preventDefault();
         setKeyboardAimVisible(true);
         onSelectAim(2);
+        playAimTickSound(muted, selectedPower === 1);
+      } else if (e.key === "4" || e.key === "ArrowRight") {
+        e.preventDefault();
+        setKeyboardAimVisible(true);
+        onSelectAim(3);
+        playAimTickSound(muted, selectedPower === 1);
+      } else if (e.key === "5" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setKeyboardAimVisible(true);
+        onSelectAim(4);
         playAimTickSound(muted, selectedPower === 1);
       } else if (e.key.toLowerCase() === "q") {
         e.preventDefault();
@@ -350,16 +360,24 @@ export function PitchArena({
       const clampedX = Math.max(308, Math.min(812, projX));
       const clampedY = Math.max(142, Math.min(485, projY));
 
-      let aim: AimZone = 1;
-      if (clampedX < 475) aim = 0;
-      else if (clampedX > 645) aim = 2;
+      // Map continuous drag coordinates into the 5 real goalmouth target zones
+      let aim: AimZone = 2;
+      if (clampedX < 475) {
+        aim = clampedY < 248 ? 0 : 1;
+      } else if (clampedX > 645) {
+        aim = clampedY < 248 ? 3 : 4;
+      }
 
       const forwardSpan = Math.max(0, BALL_ORIGIN.y - clampedY);
+      const radialSpan = Math.hypot(
+        clampedX - BALL_ORIGIN.x,
+        BALL_ORIGIN.y - clampedY
+      );
       const powerPct = Math.max(
         0,
-        Math.min(100, Math.round((forwardSpan / 338) * 100))
+        Math.min(100, Math.round((radialSpan / 348) * 100))
       );
-      const power: ShotPowerMode = powerPct >= 70 ? 1 : 0;
+      const power: ShotPowerMode = powerPct >= 72 ? 1 : 0;
 
       const willShoot = movedDist >= 26 && forwardSpan >= 72;
 
@@ -473,7 +491,7 @@ export function PitchArena({
       : lateralDelta * 0.08;
   const ctrlX = (BALL_ORIGIN.x + aimEndX) / 2 + curveBend;
   const ctrlY =
-    activeAim === 1 && activePower === 0
+    activeAim === 2 && activePower === 0
       ? Math.min(aimEndY - 56, 108)
       : (BALL_ORIGIN.y + aimEndY) / 2 - (activePower === 1 ? 18 : 62);
 
@@ -485,10 +503,13 @@ export function PitchArena({
   );
 
   // Keeper live eye tracking (both horizontal and vertical!)
+  const animDiveSide = animKick
+    ? GOAL_TARGETS[animKick.keeper_dive as AimZone]?.side
+    : "center";
   const pupilShiftX = isAnimatingShot
-    ? animKick!.keeper_dive === 0
+    ? animDiveSide === "left"
       ? -3.5
-      : animKick!.keeper_dive === 2
+      : animDiveSide === "right"
         ? 3.5
         : 0
     : showAimOverlay
@@ -664,7 +685,7 @@ export function PitchArena({
               <strong>
                 {activePower === 1
                   ? `¡FIERRAZO! (${gaugePct}%)`
-                  : activeAim === 1
+                  : activeAim === 2
                     ? `PANENKA (${gaugePct}%)`
                     : `COLOCADO (${gaugePct}%)`}
               </strong>{" "}
@@ -1010,11 +1031,11 @@ export function PitchArena({
           />
         </g>
 
-        {/* 6. Goal Zone Markers (subtle target guides when ready to shoot) */}
+        {/* 6. 5-Zone Goal Target Markers (Angulo Izq, Raso Izq, Panenka, Angulo Der, Raso Der) */}
         {canShootNow &&
           !isShooting &&
           !isAnimatingShot &&
-          ([0, 1, 2] as AimZone[]).map((zone) => {
+          ([0, 1, 2, 3, 4] as AimZone[]).map((zone) => {
             const info = GOAL_TARGETS[zone];
             const cy =
               showAimOverlay && activePower === 1
@@ -1031,7 +1052,7 @@ export function PitchArena({
                 <circle
                   cx={info.x}
                   cy={cy}
-                  r={isLocked ? 38 : 28}
+                  r={isLocked ? 34 : 23}
                   fill={
                     isLocked
                       ? activePower === 1
@@ -1051,7 +1072,13 @@ export function PitchArena({
                 />
                 <text
                   x={info.x}
-                  y={zone === 1 ? 115 : cy + (isLocked ? 54 : 44)}
+                  y={
+                    zone === 2
+                      ? 115
+                      : info.height === "top"
+                        ? cy - (isLocked ? 42 : 30)
+                        : cy + (isLocked ? 48 : 38)
+                  }
                   textAnchor="middle"
                   fill="#ffffff"
                   stroke="#0f172a"
@@ -1059,9 +1086,9 @@ export function PitchArena({
                   paintOrder="stroke"
                   fontFamily="Barlow Condensed, sans-serif"
                   fontWeight="700"
-                  fontSize={isCompactViewport ? "22" : "19"}
+                  fontSize={isCompactViewport ? "19" : "16"}
                 >
-                  {info.label.toUpperCase()}
+                  {info.shortLabel}
                 </text>
               </g>
             );
@@ -2174,7 +2201,7 @@ export function PitchArena({
             Colocado / Panenka · alto = Fierrazo) y soltá.
           </span>
           <span className="pitch-gesture-legend__kbd">
-            Teclado: <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> ángulo ·{" "}
+            Teclado: <kbd>1</kbd>–<kbd>5</kbd> zonas ·{" "}
             <kbd>Q</kbd>/<kbd>W</kbd> potencia · <kbd>Espacio</kbd> patear
           </span>
         </div>

@@ -1,13 +1,18 @@
-import { Award, Coins, Medal, Trophy } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Award, Check, Coins, Medal, Sparkles, Tag, Trophy } from "lucide-react";
 import {
+  BADGE_CATALOG,
+  countUnlockedBadges,
   shortenAddress,
   stroopsToXlm,
   type RawLastRecap,
   type RawPlayerCareer,
 } from "../lib/penalesContract";
 
-interface LeaderboardRow {
+export interface LeaderboardRow {
   player: string;
+  nickname: string;
+  badges: number;
   bestScore: number;
   totalGoals: number;
   seriesWon: number;
@@ -23,7 +28,9 @@ interface CareerAndLeaderboardProps {
   totalSeries: number | null;
   totalGoals: number | null;
   isSeedingPot: boolean;
+  isSavingNickname: boolean;
   onSeedPot: () => void;
+  onSaveNickname: (nickname: string) => void;
   onConnectWallet: () => void;
 }
 
@@ -36,9 +43,26 @@ export function CareerAndLeaderboard({
   totalSeries,
   totalGoals,
   isSeedingPot,
+  isSavingNickname,
   onSeedPot,
+  onSaveNickname,
   onConnectWallet,
 }: CareerAndLeaderboardProps) {
+  const [nickInput, setNickInput] = useState(career?.nickname ?? "");
+
+  useEffect(() => {
+    setNickInput(career?.nickname ?? "");
+  }, [career?.nickname, walletAddress]);
+
+  const handleNickSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = nickInput.trim();
+    if (trimmed.length < 2 || trimmed.length > 16 || isSavingNickname) return;
+    onSaveNickname(trimmed);
+  };
+
+  const unlockedCount = career ? countUnlockedBadges(career.badges) : 0;
+
   return (
     <div className="clubhouse-grid">
       <section className="clubhouse-ledger" aria-labelledby="career-heading">
@@ -46,15 +70,53 @@ export function CareerAndLeaderboard({
           <div className="section-head__title-group">
             <h2 id="career-heading" className="section-title">
               <Award size={22} strokeWidth={2.2} aria-hidden="true" />
-              <span>Vitrina del Jugador</span>
+              <span>
+                {career?.nickname
+                  ? `Vitrina de ${career.nickname}`
+                  : "Vitrina del Jugador"}
+              </span>
             </h2>
             <p className="section-desc">
               {walletAddress
                 ? `Historial permanente de ${shortenAddress(walletAddress)} renovado a 120 días en cada tanda liquidada.`
-                : "Conectá tu wallet en Testnet para guardar tus goles, trofeos 5/5 Oro y premios XLM."}
+                : "Conectá tu wallet en Testnet para guardar tu apodo, logros, trofeos 5/5 Oro y premios XLM."}
             </p>
           </div>
         </div>
+
+        {walletAddress && (
+          <form className="nickname-form" onSubmit={handleNickSubmit}>
+            <label htmlFor="tico-nickname-input" className="nickname-form__label">
+              <Tag size={14} strokeWidth={2.2} aria-hidden="true" />
+              <span>Tu apodo tico en el Top 5 (2–16 caracteres)</span>
+            </label>
+            <div className="nickname-form__row">
+              <input
+                id="tico-nickname-input"
+                type="text"
+                className="nickname-form__input"
+                value={nickInput}
+                onChange={(e) => setNickInput(e.target.value)}
+                minLength={2}
+                maxLength={16}
+                placeholder="Ej. Saprissa10, TicoCR…"
+                disabled={isSavingNickname}
+              />
+              <button
+                type="submit"
+                className="btn-nickname-save"
+                disabled={
+                  isSavingNickname ||
+                  nickInput.trim().length < 2 ||
+                  nickInput.trim() === (career?.nickname ?? "")
+                }
+              >
+                <Check size={15} strokeWidth={2.4} aria-hidden="true" />
+                <span>{isSavingNickname ? "Guardando…" : "Guardar"}</span>
+              </button>
+            </div>
+          </form>
+        )}
 
         {walletAddress && career ? (
           <>
@@ -82,6 +144,37 @@ export function CareerAndLeaderboard({
                 <dd>{stroopsToXlm(career.total_xlm_won).toFixed(2)} XLM</dd>
               </div>
             </dl>
+
+            <div className="badges-shelf">
+              <div className="badges-shelf__head">
+                <h3 className="recap-band__title">
+                  Logros on-chain ({unlockedCount}/{BADGE_CATALOG.length})
+                </h3>
+              </div>
+              <ul className="badges-grid">
+                {BADGE_CATALOG.map((badge) => {
+                  const unlocked = (career.badges & badge.bit) !== 0;
+                  return (
+                    <li
+                      key={badge.bit}
+                      className={`badge-card${
+                        unlocked ? " badge-card--unlocked" : ""
+                      }`}
+                    >
+                      <span className="badge-card__title">
+                        <Sparkles
+                          size={14}
+                          strokeWidth={2.3}
+                          aria-hidden="true"
+                        />
+                        <strong>{badge.label}</strong>
+                      </span>
+                      <span className="badge-card__desc">{badge.desc}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
 
             {lastRecap && (
               <div className="recap-band">
@@ -117,16 +210,16 @@ export function CareerAndLeaderboard({
           <div className="empty-locker">
             <p>
               Ya estás conectado, pero aún no has liquidado tu primera tanda
-              oficial en Testnet. Jugá 5 penales en Modo Libre o Modo Pozo para
-              estrenar tu vitrina.
+              oficial en Testnet. Jugá 5 penales en Modo Libre, Modo Pozo o
+              Duelo 1v1 para estrenar tu vitrina y logros.
             </p>
           </div>
         ) : (
           <div className="empty-locker">
             <p>
               Podés practicar todo lo que querás en Calentamiento arriba, y
-              cuando conectés tu wallet tus récords quedarán grabados en la
-              blockchain por 120 días renovables.
+              cuando conectés tu wallet tu apodo, logros y récords quedarán
+              grabados en la blockchain por 120 días renovables.
             </p>
             <button
               type="button"
@@ -203,6 +296,7 @@ export function CareerAndLeaderboard({
               ) : (
                 leaderboard.map((row, idx) => {
                   const isMe = walletAddress === row.player;
+                  const rowBadgeCount = countUnlockedBadges(row.badges);
                   return (
                     <tr
                       key={row.player}
@@ -210,7 +304,28 @@ export function CareerAndLeaderboard({
                     >
                       <th scope="row" data-label="Jugador">
                         <span className="rank-num">#{idx + 1}</span>
-                        <code>{shortenAddress(row.player, 5, 4)}</code>
+                        <span className="leaderboard-player-id">
+                          {row.nickname ? (
+                            <>
+                              <strong className="leaderboard-nick">
+                                {row.nickname}
+                              </strong>
+                              <code className="leaderboard-addr-sub">
+                                {shortenAddress(row.player, 4, 4)}
+                              </code>
+                            </>
+                          ) : (
+                            <code>{shortenAddress(row.player, 5, 4)}</code>
+                          )}
+                          {rowBadgeCount > 0 && (
+                            <span
+                              className="leaderboard-badges-pill"
+                              title={`${rowBadgeCount} de ${BADGE_CATALOG.length} logros on-chain`}
+                            >
+                              {rowBadgeCount}/{BADGE_CATALOG.length}
+                            </span>
+                          )}
+                        </span>
                         {idx === 0 && (
                           <Medal
                             size={16}
