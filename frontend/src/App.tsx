@@ -1298,19 +1298,16 @@ export function App() {
             </div>
           </div>
 
-          <div className="broadcast-actions">
-            <div className="pot-broadcast-pill" title="Pozo acumulado en Testnet">
-              <Trophy size={16} strokeWidth={2.3} aria-hidden="true" />
-              <span>
-                {prizePotXlm !== null
-                  ? `Pozo ${prizePotXlm.toFixed(2)} XLM`
-                  : "Pozo Testnet"}
-              </span>
-            </div>
-
+          <div
+            className="stadium-audio-cluster"
+            role="group"
+            aria-label="Controles de ambiente y audio del estadio"
+          >
             <button
               type="button"
-              className={`btn-icon-stadium${nightRain ? " btn-icon-stadium--active" : ""}`}
+              className={`btn-cluster-icon${
+                nightRain ? " btn-cluster-icon--active" : ""
+              }`}
               onClick={toggleNightRain}
               aria-pressed={nightRain}
               aria-label={
@@ -1324,13 +1321,13 @@ export function App() {
                   : "Lluvia nocturna (visual + audio): OFF"
               }
             >
-              <CloudRain size={18} strokeWidth={2.2} aria-hidden="true" />
+              <CloudRain size={17} strokeWidth={2.2} aria-hidden="true" />
             </button>
 
             <button
               type="button"
-              className={`btn-icon-stadium btn-icon-stadium--secondary${
-                ambienceOn && !muted ? " btn-icon-stadium--active" : ""
+              className={`btn-cluster-icon${
+                ambienceOn && !muted ? " btn-cluster-icon--active" : ""
               }`}
               onClick={toggleAmbience}
               disabled={muted}
@@ -1346,24 +1343,38 @@ export function App() {
                   : "Sonido de la grada (murmullo de afición): OFF"
               }
             >
-              <Users size={18} strokeWidth={2.2} aria-hidden="true" />
+              <Users size={17} strokeWidth={2.2} aria-hidden="true" />
             </button>
 
             <button
               type="button"
-              className="btn-icon-stadium"
+              className={`btn-cluster-icon${
+                !muted ? " btn-cluster-icon--sound-on" : " btn-cluster-icon--muted"
+              }`}
               onClick={toggleMute}
+              aria-pressed={!muted}
               aria-label={
                 muted ? "Activar efectos de sonido" : "Silenciar efectos de sonido"
               }
-              title={muted ? "Activar sonido" : "Silenciar sonido"}
+              title={muted ? "Sonido general: OFF" : "Sonido general: ON"}
             >
               {muted ? (
-                <VolumeX size={18} strokeWidth={2.2} aria-hidden="true" />
+                <VolumeX size={17} strokeWidth={2.2} aria-hidden="true" />
               ) : (
-                <Volume2 size={18} strokeWidth={2.2} aria-hidden="true" />
+                <Volume2 size={17} strokeWidth={2.2} aria-hidden="true" />
               )}
             </button>
+          </div>
+
+          <div className="broadcast-actions">
+            <div className="pot-broadcast-pill" title="Pozo acumulado en Testnet">
+              <Trophy size={15} strokeWidth={2.3} aria-hidden="true" />
+              <span>
+                {prizePotXlm !== null
+                  ? `${prizePotXlm.toFixed(0)} XLM`
+                  : "Pozo"}
+              </span>
+            </div>
 
             {wallet.address && (accountFunded === false || xlmBalance < 5) && (
               <button

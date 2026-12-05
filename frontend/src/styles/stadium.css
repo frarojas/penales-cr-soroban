@@ -249,32 +249,34 @@ button:disabled {
 }
 
 .broadcast-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   background-color: var(--color-stadium-navy);
   border: 2px solid #334155;
   border-radius: var(--radius-lg);
-  padding: 8px 16px;
+  padding: 8px 14px;
   box-shadow: var(--shadow-float);
 }
 
 .broadcast-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 9px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .stadium-wordmark {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(1.38rem, 2.2vw, 2rem);
+  font-size: clamp(1.24rem, 1.85vw, 1.72rem);
   font-weight: 400;
   line-height: 1;
   letter-spacing: 0.02em;
   text-transform: uppercase;
+  white-space: nowrap;
   color: #ffffff;
 }
 
@@ -308,13 +310,14 @@ button:disabled {
 }
 
 .broadcast-scorebug {
+  justify-self: center;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   background-color: var(--color-stadium-slate);
   border: 1.5px solid #475569;
   border-radius: var(--radius-pill);
-  padding: 6px 16px;
+  padding: 5px 14px;
 }
 
 .scorebug-cell {
@@ -391,26 +394,72 @@ button:disabled {
   animation: bulb-pop 0.4s var(--ease-expo-out);
 }
 
+.stadium-audio-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background-color: #0b1222;
+  border: 1.5px solid #334155;
+}
+
+.btn-cluster-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  background: transparent;
+  color: #94a3b8;
+  display: inline-grid;
+  place-items: center;
+  transition: background-color 0.18s var(--ease-expo-out),
+    color 0.18s var(--ease-expo-out),
+    border-color 0.18s var(--ease-expo-out);
+}
+
+.btn-cluster-icon:hover:not(:disabled) {
+  background-color: #1e293b;
+  color: #f8fafc;
+}
+
+.btn-cluster-icon--active {
+  background-color: rgba(250, 204, 21, 0.18);
+  border-color: var(--color-trophy-gold);
+  color: var(--color-trophy-gold);
+}
+
+.btn-cluster-icon--sound-on {
+  color: #f8fafc;
+}
+
+.btn-cluster-icon--muted {
+  background-color: rgba(206, 17, 38, 0.22);
+  border-color: #fb7185;
+  color: #fda4af;
+}
+
 .broadcast-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .pot-broadcast-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 44px;
+  gap: 5px;
+  min-height: 42px;
   background-color: var(--color-trophy-gold);
   color: var(--color-stadium-navy);
-  padding: 6px 14px;
+  padding: 5px 12px;
   border-radius: var(--radius-pill);
   font-family: var(--font-condensed);
-  font-size: 1.02rem;
-  font-weight: 700;
+  font-size: 0.98rem;
+  font-weight: 800;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
 .btn-icon-stadium {
@@ -451,14 +500,15 @@ button:disabled {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  min-height: 44px;
-  padding: 8px 16px;
+  min-height: 42px;
+  padding: 7px 14px;
   border-radius: var(--radius-pill);
   border: 2px solid #ffffff;
   background-color: var(--color-turf-bright);
   color: #ffffff;
-  font-size: 0.88rem;
+  font-size: 0.86rem;
   font-weight: 700;
+  white-space: nowrap;
   box-shadow: 0 6px 16px -4px rgba(15, 23, 42, 0.35);
   transition: background-color 0.2s var(--ease-expo-out),
     transform 0.2s var(--ease-expo-out);
@@ -1715,13 +1765,37 @@ button:disabled {
    4. RESPONSIVE BREAKPOINTS & REDUCED MOTION
    ========================================================= */
 
-@media (max-width: 980px) {
+@media (max-width: 1120px) {
   .broadcast-bar {
-    flex-wrap: wrap;
-    justify-content: space-between;
-    padding: 10px 12px;
+    grid-template-columns: 1fr auto auto;
+    row-gap: 8px;
+    padding: 9px 12px;
   }
 
+  .broadcast-brand {
+    grid-row: 1;
+    grid-column: 1 / 2;
+  }
+
+  .stadium-audio-cluster {
+    grid-row: 1;
+    grid-column: 2 / 3;
+  }
+
+  .broadcast-actions {
+    grid-row: 1;
+    grid-column: 3 / 4;
+  }
+
+  .broadcast-scorebug {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+@media (max-width: 980px) {
   .pitch-dock {
     flex-direction: column;
     align-items: stretch;
@@ -1749,9 +1823,8 @@ button:disabled {
     gap: 8px;
   }
 
-  /* Compact 2-Row Mobile Broadcast Bar with >= 44px tap targets */
+  /* Clean 2-Row Mobile Broadcast Bar: Row 1 Brand + Wallet, Row 2 Scorebug + Audio Cluster */
   .broadcast-bar {
-    display: grid;
     grid-template-columns: 1fr auto;
     align-items: center;
     gap: 8px;
@@ -1766,7 +1839,7 @@ button:disabled {
   }
 
   .stadium-wordmark {
-    font-size: 1.12rem;
+    font-size: 1.08rem;
     white-space: nowrap;
   }
 
@@ -1787,17 +1860,46 @@ button:disabled {
   }
 
   .btn-wallet-stadium {
-    padding: 8px 10px;
-    font-size: 0.76rem;
+    min-height: 38px;
+    padding: 6px 11px;
+    font-size: 0.78rem;
     white-space: nowrap;
   }
 
   .broadcast-scorebug {
     grid-row: 2;
-    grid-column: 1 / -1;
+    grid-column: 1 / 2;
     width: 100%;
     justify-content: space-between;
-    padding: 5px 12px;
+    gap: 6px;
+    padding: 4px 10px;
+  }
+
+  .scorebug-label {
+    display: none;
+  }
+
+  .scorebug-val {
+    font-size: 1.2rem;
+  }
+
+  .ball-bulb {
+    width: 22px;
+    height: 22px;
+    font-size: 0.76rem;
+  }
+
+  .stadium-audio-cluster {
+    grid-row: 2;
+    grid-column: 2 / 3;
+    justify-self: end;
+    padding: 2px;
+    gap: 1px;
+  }
+
+  .btn-cluster-icon {
+    width: 34px;
+    height: 34px;
   }
 
   .flash-pitch-svg {
@@ -2825,12 +2927,6 @@ button:disabled {
 
 .btn-poster-download:hover {
   background-color: #fde047;
-}
-
-@media (max-width: 480px) {
-  .btn-icon-stadium--secondary {
-    display: none;
-  }
 }
 
 .summary-duel-addr {
