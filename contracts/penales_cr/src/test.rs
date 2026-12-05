@@ -3,19 +3,21 @@ use soroban_sdk::{
         storage::{Instance as _, Persistent as _, Temporary as _},
         Address as _, Events as _, Ledger as _,
     },
-    token, Address, Env, String, Vec,
+    token, Address, Bytes, Env, String, Vec,
 };
 
 use crate::{
+    compute_keeper_duel_commit,
     engine::{compute_payout, evaluate_shot, pick_tactical_keeper_dive},
     ttl::{
         DataKey, CAREER_TTL_EXTEND, DUEL_TTL_EXTEND, INSTANCE_TTL_EXTEND, KICKS_PER_SERIES,
-        MAX_LEADERBOARD_SIZE, MAX_OPEN_DUELS, RECAP_TTL_EXTEND, SERIES_SESSION_LEDGERS,
-        SERIES_TTL_EXTEND, SESSION_KEY_TTL_LEDGERS,
+        MAX_LEADERBOARD_SIZE, MAX_OPEN_DUELS, RECAP_TTL_EXTEND, SEASON_DURATION_LEDGERS,
+        SERIES_SESSION_LEDGERS, SERIES_TTL_EXTEND, SESSION_KEY_TTL_LEDGERS,
     },
     types::{
-        Aim, Difficulty, DuelStatus, Error, KickRecord, ShotOutcome, ShotPower, BADGE_DUEL_CHAMP,
-        BADGE_FIRST_WIN, BADGE_KEYLOR_SLAYER, BADGE_PANENKA_ICE, BADGE_POT_WINNER,
+        Aim, Difficulty, DuelStatus, Error, KeeperDuelStatus, KickRecord, ShotOutcome, ShotPower,
+        BADGE_DUEL_CHAMP, BADGE_FIRST_WIN, BADGE_KEYLOR_SLAYER, BADGE_PANENKA_ICE,
+        BADGE_POT_WINNER,
     },
     PenalesCrContract, PenalesCrContractClient,
 };
@@ -1109,4 +1111,223 @@ fn test_validation_errors() {
     // 0..=4 are valid 5-zone aims; 5 must fail!
     assert_eq!(client.try_kick(&player, &5, &0), Err(Ok(Error::InvalidAim)));
     assert_eq!(client.try_kick(&player, &0, &2), Err(Ok(Error::InvalidPower)));
+}
+
+#[test]
+fn test_keeper_duel_commit_reveal_full_lifecycle_and_tamper_rejection() {
+    let env = Env::default();
+    let (client, contract_id, token_client, sac) = setup_game(&env);
+    let shooter = Address::generate(&env);
+    let keeper = Address::generate(&env);
+    sac.mint(&shooter, &100_000_000);
+    sac.mint(&keeper, &100_000_000);
+
+    let aims = Vec::from_array(&env, [0u32, 2, 3, 1, 4]);
+    let powers = Vec::from_array(&env, [0u32, 0, 0, 0, 0]);
+    let salt = Bytes::from_array(&env, &[7u8; 16]);
+    let commit_hash = compute_keeper_duel_commit(&env, &aims, &powers, &salt).unwrap();
+
+    // 1. Shooter creates staked Commit-Reveal Keeper Duel (2 XLM)
+    let kduel = client.create_keeper_duel(&shooter, &20_000_000, &commit_hash);
+    assert_eq!(kduel.kduel_id, 1);
+    assert_eq!(kduel.status, KeeperDuelStatus::WaitingKeeper as u32);
+    assert_eq!(client.get_open_keeper_duels().len(), 1);
+    assert_accounting_invariant(&client, &token_client, &contract_id);
+
+    // Guardrails: self-accept and invalid dives must fail
+    let bad_dives = Vec::from_array(&env, [0u32, 1, 2]);
+    assert_eq!(
+        client.try_accept_keeper_duel(&shooter, &1, &Vec::from_array(&env, [0u32, 1, 2, 3, 4])),
+        Err(Ok(Error::CannotSelfDuel))
+    );
+    assert_eq!(
+        client.try_accept_keeper_duel(&keeper, &1, &bad_dives),
+        Err(Ok(Error::InvalidKeeperDives))
+    );
+    assert_eq!(
+        client.try_accept_keeper_duel(&keeper, &1, &Vec::from_array(&env, [0u32, 1, 2, 3, 9])),
+        Err(Ok(Error::InvalidKeeperDives))
+    );
+
+    // 2. Keeper accepts and chooses 5 dives (matching exact zones on kicks 1 & 2 -> guarantees >=2 saves -> Keeper wins!)
+    let keeper_dives = Vec::from_array(&env, [0u32, 2, 4, 3, 0]);
+    let accepted = client.accept_keeper_duel(&keeper, &1, &keeper_dives);
+    assert_eq!(accepted.status, KeeperDuelStatus::WaitingReveal as u32);
+    assert_eq!(client.get_open_keeper_duels().len(), 0);
+    assert_eq!(client.get_global_state().duel_escrow, 40_000_000);
+    assert_accounting_invariant(&client, &token_client, &contract_id);
+
+    // 3. Tampered reveal (changing aim 0 so shooter tries to dodge keeper's dive!) MUST fail!
+    let cheated_aims = Vec::from_array(&env, [4u32, 2, 3, 1, 4]);
+    assert_eq!(
+        client.try_reveal_keeper_duel(&shooter, &1, &cheated_aims, &powers, &salt),
+        Err(Ok(Error::InvalidCommitReveal))
+    );
+    // Wrong caller MUST fail
+    assert_eq!(
+        client.try_reveal_keeper_duel(&keeper, &1, &aims, &powers, &salt),
+        Err(Ok(Error::Unauthorized))
+    );
+
+    // 4. Honest reveal resolves all 5 kicks deterministically and pays winner 4 XLM
+    let resolved = client.reveal_keeper_duel(&shooter, &1, &aims, &powers, &salt);
+    assert_eq!(resolved.status, KeeperDuelStatus::Resolved as u32);
+    assert_eq!(resolved.kicks.len(), 5);
+    assert!(resolved.keeper_saves >= 2, "Exact reads on kicks 1 & 2 guarantee >=2 saves");
+    assert_eq!(resolved.winner, Some(keeper.clone()));
+    assert_eq!(token_client.balance(&keeper), 120_000_000);
+    assert_eq!(token_client.balance(&shooter), 80_000_000);
+    assert_eq!(client.get_global_state().duel_escrow, 0);
+    assert_ne!(client.get_career(&keeper).badges & BADGE_DUEL_CHAMP, 0);
+    assert_accounting_invariant(&client, &token_client, &contract_id);
+}
+
+#[test]
+fn test_keeper_duel_cancel_and_anti_griefing_reveal_timeout() {
+    let env = Env::default();
+    let (client, contract_id, token_client, sac) = setup_game(&env);
+    let shooter = Address::generate(&env);
+    let keeper = Address::generate(&env);
+    sac.mint(&shooter, &100_000_000);
+    sac.mint(&keeper, &100_000_000);
+
+    let aims = Vec::from_array(&env, [0u32, 1, 2, 3, 4]);
+    let powers = Vec::from_array(&env, [1u32, 1, 1, 1, 1]);
+    let salt = Bytes::from_array(&env, &[9u8; 16]);
+    let hash = compute_keeper_duel_commit(&env, &aims, &powers, &salt).unwrap();
+
+    // Create and cancel while open -> full refund & lobby pruned
+    let kd1 = client.create_keeper_duel(&shooter, &15_000_000, &hash);
+    assert_eq!(client.get_open_keeper_duels().len(), 1);
+    let cancelled = client.cancel_keeper_duel(&shooter, &kd1.kduel_id);
+    assert_eq!(cancelled.status, KeeperDuelStatus::Cancelled as u32);
+    assert_eq!(token_client.balance(&shooter), 100_000_000);
+    assert_eq!(client.get_open_keeper_duels().len(), 0);
+    assert_accounting_invariant(&client, &token_client, &contract_id);
+
+    // Create #2, keeper accepts, shooter refuses to reveal -> timeout pays keeper 2x stake
+    let kd2 = client.create_keeper_duel(&shooter, &25_000_000, &hash);
+    let accepted = client.accept_keeper_duel(
+        &keeper,
+        &kd2.kduel_id,
+        &Vec::from_array(&env, [2u32, 2, 2, 2, 2]),
+    );
+
+    // Too early -> must reject
+    assert_eq!(
+        client.try_claim_keeper_duel_timeout(&keeper, &kd2.kduel_id),
+        Err(Ok(Error::RevealTimeoutNotReached))
+    );
+
+    // Advance past reveal deadline (keeping temporary entry alive via sequence within 48h TTL)
+    env.ledger()
+        .set_sequence_number(accepted.reveal_deadline_ledger + 1);
+    let timed_out = client.claim_keeper_duel_timeout(&keeper, &kd2.kduel_id);
+    assert_eq!(timed_out.status, KeeperDuelStatus::Resolved as u32);
+    assert_eq!(timed_out.winner, Some(keeper.clone()));
+    assert_eq!(token_client.balance(&keeper), 125_000_000);
+    assert_eq!(token_client.balance(&shooter), 75_000_000);
+    assert_eq!(client.get_global_state().duel_escrow, 0);
+    assert_accounting_invariant(&client, &token_client, &contract_id);
+}
+
+#[test]
+fn test_sudden_death_breaks_exact_1v1_ties_and_preserves_accounting() {
+    let env = Env::default();
+    let (client, contract_id, token_client, sac) = setup_game(&env);
+    let p1 = Address::generate(&env);
+    let p2 = Address::generate(&env);
+    let s1 = Address::generate(&env);
+    let s2 = Address::generate(&env);
+    sac.mint(&p1, &500_000_000);
+    sac.mint(&p2, &500_000_000);
+
+    let mut sudden_death_triggered = 0u32;
+
+    for i in 0..24u32 {
+        let duel = client.create_duel(&p1, &10_000_000, &0, &s1);
+        for k in 0..KICKS_PER_SERIES {
+            client.kick(&p1, &((i + k) % 5), &0);
+        }
+        client.settle_series(&p1);
+
+        client.accept_duel(&p2, &duel.duel_id, &s2);
+        for k in 0..KICKS_PER_SERIES {
+            client.kick(&p2, &((i + k) % 5), &0);
+        }
+        client.settle_series(&p2);
+
+        let done = client.get_duel(&duel.duel_id).unwrap();
+        assert_eq!(done.status, DuelStatus::Completed as u32);
+        if done.creator_goals == done.challenger_goals
+            && done.creator_score == done.challenger_score
+        {
+            assert!(
+                done.sudden_death_rounds >= 1,
+                "Exact 5-kick tie must trigger Sudden Death rounds"
+            );
+            sudden_death_triggered += 1;
+        }
+        assert_accounting_invariant(&client, &token_client, &contract_id);
+    }
+
+    assert!(
+        sudden_death_triggered >= 1,
+        "At least one exact 1v1 tie across 24 duels should trigger Sudden Death"
+    );
+    assert_eq!(client.get_global_state().duel_escrow, 0);
+}
+
+#[test]
+fn test_season_rollover_hall_of_fame_and_champion_payout() {
+    let env = Env::default();
+    let (client, contract_id, token_client, sac) = setup_game(&env);
+    let sponsor = Address::generate(&env);
+    let alice = Address::generate(&env);
+    let session = Address::generate(&env);
+    sac.mint(&sponsor, &200_000_000);
+
+    // Seed 15 XLM into community prize pot
+    client.seed_pot(&sponsor, &150_000_000);
+
+    let s1 = client.get_season_info();
+    assert_eq!(s1.season_id, 1);
+    assert_eq!(client.get_hall_of_fame().len(), 0);
+
+    // Cannot close season early
+    assert_eq!(
+        client.try_advance_season(&sponsor),
+        Err(Ok(Error::SeasonNotEnded))
+    );
+
+    // Alice sets nickname & plays a series to top Season #1 Top 5
+    client.set_nickname(&alice, &String::from_str(&env, "LaSele10"));
+    client.start_series(&alice, &false, &1, &session);
+    for k in 0..KICKS_PER_SERIES {
+        client.kick(&alice, &(k % 5), &0);
+    }
+    assert_eq!(client.get_season_info().series_count, 1);
+    assert_eq!(client.get_leaderboard().len(), 1);
+
+    // Advance past 7-day season end and roll over into Season #2
+    env.ledger()
+        .set_sequence_number(s1.ends_ledger + 1);
+    let champ = client.advance_season(&sponsor);
+    assert_eq!(champ.season_id, 1);
+    assert_eq!(champ.champion, alice);
+    assert_eq!(champ.nickname, String::from_str(&env, "LaSele10"));
+    // 20% of 15 XLM = 3.00 XLM awarded to Season #1 Champion!
+    assert_eq!(champ.prize_awarded, 30_000_000);
+    assert_eq!(token_client.balance(&alice), 30_000_000);
+    assert_eq!(client.get_global_state().prize_pot, 120_000_000);
+
+    // Hall of Fame records Season #1, Leaderboard resets for Season #2!
+    assert_eq!(client.get_hall_of_fame().len(), 1);
+    assert_eq!(client.get_leaderboard().len(), 0);
+    assert_eq!(client.get_season_info().season_id, 2);
+    assert_eq!(
+        client.get_season_info().ends_ledger,
+        s1.ends_ledger + 1 + SEASON_DURATION_LEDGERS
+    );
+    assert_accounting_invariant(&client, &token_client, &contract_id);
 }

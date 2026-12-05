@@ -1,5 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Award, Check, Coins, Medal, Sparkles, Tag, Trophy } from "lucide-react";
+import {
+  Award,
+  Check,
+  Coins,
+  Crown,
+  Medal,
+  Sparkles,
+  Tag,
+  Trophy,
+} from "lucide-react";
 import {
   BADGE_CATALOG,
   countUnlockedBadges,
@@ -7,6 +16,8 @@ import {
   stroopsToXlm,
   type RawLastRecap,
   type RawPlayerCareer,
+  type RawSeasonChampion,
+  type RawSeasonInfo,
 } from "../lib/penalesMeta";
 
 export interface LeaderboardRow {
@@ -24,13 +35,18 @@ interface CareerAndLeaderboardProps {
   career: RawPlayerCareer | null;
   lastRecap: RawLastRecap | null;
   leaderboard: LeaderboardRow[];
+  season: RawSeasonInfo | null;
+  hallOfFame: RawSeasonChampion[];
+  latestLedger: number | null;
   overviewLoaded: boolean;
   totalSeries: number | null;
   totalGoals: number | null;
   isSeedingPot: boolean;
   isSavingNickname: boolean;
+  isAdvancingSeason: boolean;
   onSeedPot: () => void;
   onSaveNickname: (nickname: string) => void;
+  onAdvanceSeason: () => void;
   onConnectWallet: () => void;
 }
 
@@ -39,13 +55,18 @@ export function CareerAndLeaderboard({
   career,
   lastRecap,
   leaderboard,
+  season,
+  hallOfFame,
+  latestLedger,
   overviewLoaded,
   totalSeries,
   totalGoals,
   isSeedingPot,
   isSavingNickname,
+  isAdvancingSeason,
   onSeedPot,
   onSaveNickname,
+  onAdvanceSeason,
   onConnectWallet,
 }: CareerAndLeaderboardProps) {
   const [nickInput, setNickInput] = useState(career?.nickname ?? "");
@@ -62,6 +83,16 @@ export function CareerAndLeaderboard({
   };
 
   const unlockedCount = career ? countUnlockedBadges(career.badges) : 0;
+  const seasonLedgersLeft =
+    season && latestLedger ? Math.max(0, season.ends_ledger - latestLedger) : null;
+  const seasonDaysLeft =
+    seasonLedgersLeft !== null ? (seasonLedgersLeft * 5) / 86_400 : null;
+  const canCloseSeason = Boolean(
+    season &&
+      latestLedger &&
+      latestLedger >= season.ends_ledger &&
+      leaderboard.length > 0
+  );
 
   return (
     <div className="clubhouse-grid">
@@ -240,24 +271,49 @@ export function CareerAndLeaderboard({
           <div className="section-head__title-group">
             <h2 id="leaderboard-heading" className="section-title">
               <Trophy size={22} strokeWidth={2.2} aria-hidden="true" />
-              <span>Goleadores Top 5 en Testnet</span>
+              <span>
+                {season
+                  ? `Copa Pura Vida #${season.season_id} · Top 5`
+                  : "Goleadores Top 5 en Testnet"}
+              </span>
             </h2>
             <p className="section-desc">
               {overviewLoaded && totalSeries !== null && totalGoals !== null
-                ? `${totalSeries} tandas oficiales registradas · ${totalGoals} goles anotados en cadena.`
+                ? `${totalSeries} tandas oficiales · ${totalGoals} goles en cadena${
+                    seasonDaysLeft !== null
+                      ? seasonDaysLeft > 0
+                        ? ` · Cierra en ~${seasonDaysLeft.toFixed(1)} días (20% del pozo al #1).`
+                        : " · ¡Copa lista para cerrar y premiar al #1!"
+                      : "."
+                  }`
                 : "Consultando estadísticas globales en Stellar Soroban Testnet…"}
             </p>
           </div>
 
-          <button
-            type="button"
-            className="btn-sponsor-pot"
-            disabled={isSeedingPot}
-            onClick={onSeedPot}
-          >
-            <Coins size={16} strokeWidth={2.2} aria-hidden="true" />
-            <span>{isSeedingPot ? "Aportando…" : "+5 XLM al Pozo"}</span>
-          </button>
+          <div className="board-head-actions">
+            {canCloseSeason && (
+              <button
+                type="button"
+                className="btn-lobby-accept"
+                disabled={isAdvancingSeason}
+                onClick={onAdvanceSeason}
+              >
+                <Crown size={15} strokeWidth={2.3} aria-hidden="true" />
+                <span>
+                  {isAdvancingSeason ? "Cerrando…" : "Coronar Campeón"}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-sponsor-pot"
+              disabled={isSeedingPot}
+              onClick={onSeedPot}
+            >
+              <Coins size={16} strokeWidth={2.2} aria-hidden="true" />
+              <span>{isSeedingPot ? "Aportando…" : "+5 XLM al Pozo"}</span>
+            </button>
+          </div>
         </div>
 
         <div
@@ -348,6 +404,29 @@ export function CareerAndLeaderboard({
             </tbody>
           </table>
         </div>
+
+        {hallOfFame.length > 0 && (
+          <div className="hof-strip">
+            <h3 className="recap-band__title">
+              <Crown size={15} strokeWidth={2.3} aria-hidden="true" />{" "}
+              Salón de la Fama (Campeones de Copa)
+            </h3>
+            <ul className="hof-list">
+              {hallOfFame.map((c) => (
+                <li key={c.season_id} className="hof-pill">
+                  <strong>Copa #{c.season_id}</strong>:{" "}
+                  <span>
+                    {c.nickname || shortenAddress(c.champion, 4, 4)} (
+                    {c.best_score} pts)
+                  </span>
+                  {c.prize_awarded > 0n && (
+                    <em>+{stroopsToXlm(c.prize_awarded).toFixed(2)} XLM</em>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
     </div>
   );

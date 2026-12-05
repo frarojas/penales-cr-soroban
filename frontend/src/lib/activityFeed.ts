@@ -117,6 +117,7 @@ export async function fetchRecentOnChainActivity(
       } else if (topic0 === "duel_resolved" && val) {
         const duelId = String(topic1 ?? val.duel_id ?? "?");
         const isTie = Boolean(val.is_tie);
+        const sdRounds = Number(val.sudden_death_rounds ?? 0);
         const actorAddress =
           typeof val.winner === "string" ? val.winner : undefined;
         const actorShort = actorAddress
@@ -131,13 +132,79 @@ export async function fetchRecentOnChainActivity(
           actorShort,
           headline: isTie
             ? `Duelo #${duelId} terminó en empate`
-            : `${actorShort ?? "Ganador"} ganó el Duelo #${duelId}`,
+            : `${actorShort ?? "Ganador"} ganó el Duelo #${duelId}${sdRounds > 0 ? ` en Muerte Súbita (${sdRounds}r)` : ""}`,
           detail:
             total > 0
               ? isTie
                 ? "Apuestas devueltas a ambos jugadores"
                 : `Premio cobrado: +${total.toFixed(2)} XLM`
               : "Duelo amistoso resuelto en Soroban",
+          txHash,
+        });
+      } else if (topic0 === "keeper_duel_created" && val) {
+        const kdId = String(topic1 ?? "?");
+        const actorAddress =
+          typeof val.shooter === "string" ? val.shooter : undefined;
+        const actorShort = actorAddress
+          ? shortenAddress(actorAddress, 4, 4)
+          : "Pateador";
+        const stake = stroopsToXlm(BigInt(String(val.stake ?? 0)));
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "keeper_duel",
+          actorAddress,
+          actorShort,
+          headline: `Reto Keylor #${kdId} sellado por ${actorShort}`,
+          detail:
+            stake > 0
+              ? `Commit-Reveal SHA-256 · Apuesta ${stake.toFixed(2)} XLM · Busca portero`
+              : "Commit-Reveal SHA-256 amistoso · Busca portero",
+          txHash,
+        });
+      } else if (topic0 === "keeper_duel_resolved" && val) {
+        const kdId = String(topic1 ?? "?");
+        const actorAddress =
+          typeof val.winner === "string" ? val.winner : undefined;
+        const actorShort = actorAddress
+          ? shortenAddress(actorAddress, 4, 4)
+          : "Ganador";
+        const goals = Number(val.shooter_goals ?? 0);
+        const saves = Number(val.keeper_saves ?? 0);
+        const total = stroopsToXlm(BigInt(String(val.total_payout ?? 0)));
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "keeper_duel",
+          actorAddress,
+          actorShort,
+          headline: `${actorShort} ganó el Reto Keylor #${kdId} (${goals} goles / ${saves} atajadas)`,
+          detail:
+            total > 0
+              ? `SHA-256 verificado en Soroban · +${total.toFixed(2)} XLM`
+              : "SHA-256 verificado en Soroban · Duelo amistoso",
+          txHash,
+        });
+      } else if (topic0 === "season_closed" && val) {
+        const sId = String(topic1 ?? "?");
+        const actorAddress =
+          typeof val.champion === "string" ? val.champion : undefined;
+        const actorShort = actorAddress
+          ? shortenAddress(actorAddress, 4, 4)
+          : "Campeón";
+        const score = Number(val.best_score ?? 0);
+        const prize = stroopsToXlm(BigInt(String(val.prize_awarded ?? 0)));
+        items.push({
+          id: ev.id,
+          ledger: ev.ledger,
+          kind: "season",
+          actorAddress,
+          actorShort,
+          headline: `${actorShort} ganó la Copa Pura Vida #${sId} (${score} pts)`,
+          detail:
+            prize > 0
+              ? `Salón de la Fama · Premio de temporada +${prize.toFixed(2)} XLM`
+              : "Coronado en el Salón de la Fama on-chain",
           txHash,
         });
       } else if (topic0 === "nickname_updated" && val) {

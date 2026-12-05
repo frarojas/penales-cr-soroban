@@ -10,6 +10,7 @@ import {
   BALL_ORIGIN,
   GOAL_TARGETS,
   computeShotFrame,
+  getFlightDurationMs,
   getTotalAnimationMs,
   type ShotAnimationFrame,
 } from "../lib/shotPhysics";
@@ -88,6 +89,7 @@ export interface PitchArenaProps {
   shotSeq: number;
   muted: boolean;
   nightRain?: boolean;
+  sunsetMode?: boolean;
   prizePotXlm: number | null;
   statusPrompt: string;
 }
@@ -141,6 +143,7 @@ export function PitchArena({
   shotSeq,
   muted,
   nightRain = false,
+  sunsetMode = false,
   prizePotXlm,
   statusPrompt,
 }: PitchArenaProps) {
@@ -162,6 +165,14 @@ export function PitchArena({
   );
   const [isSlowMoReplay, setIsSlowMoReplay] = useState(false);
   const [replayTrigger, setReplayTrigger] = useState(0);
+  const [showCoachmark, setShowCoachmark] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem("penales_cr_seen_coachmark") !== "1";
+    } catch {
+      return false;
+    }
+  });
   const [isCompactViewport, setIsCompactViewport] = useState<boolean>(() =>
     typeof window !== "undefined"
       ? window.matchMedia("(max-width: 640px)").matches
@@ -237,9 +248,24 @@ export function PitchArena({
     setKeyboardAimVisible(false);
     setAnimKick(kick);
     setIsSlowMoReplay(req.isReplay);
+    if (showCoachmark) {
+      setShowCoachmark(false);
+      try {
+        window.localStorage.setItem("penales_cr_seen_coachmark", "1");
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    const flightMs = getFlightDurationMs(kick);
     const totalMs = getTotalAnimationMs(kick);
-    const speed = req.speed;
-    let startTs: number | null = null;
+    const baseSpeed = req.speed;
+    const isDecisiveSlowMo =
+      !req.isReplay &&
+      kick.kick_number === 5 &&
+      !prefersReducedMotionRef.current;
+
+    let lastTs: number | null = null;
+    let simElapsed = 0;
     let rafId = 0;
     let impactFired = false;
 
@@ -247,11 +273,21 @@ export function PitchArena({
     setAnimFrame(computeShotFrame(kick, 0, prefersReducedMotionRef.current));
 
     const tick = (now: number) => {
-      if (startTs === null) startTs = now;
-      const elapsed = Math.max(0, (now - startTs) * speed);
+      if (lastTs === null) lastTs = now;
+      const dt = Math.min(48, Math.max(0, now - lastTs));
+      lastTs = now;
+
+      // Smooth dramatic 0.55x slow-motion during final approach of decisive 5th kick!
+      const inDramaticWindow =
+        isDecisiveSlowMo &&
+        simElapsed >= flightMs * 0.55 &&
+        simElapsed <= flightMs + 260;
+      const effectiveSpeed = inDramaticWindow ? 0.55 : baseSpeed;
+      simElapsed += dt * effectiveSpeed;
+
       const frame = computeShotFrame(
         kick,
-        elapsed,
+        simElapsed,
         prefersReducedMotionRef.current
       );
       setAnimFrame(frame);
@@ -261,7 +297,7 @@ export function PitchArena({
         onShotImpactRef.current?.(kick);
       }
 
-      if (elapsed < totalMs) {
+      if (simElapsed < totalMs) {
         rafId = window.requestAnimationFrame(tick);
       } else {
         setAnimFrame(null);
@@ -661,6 +697,20 @@ export function PitchArena({
     kicks.length === 4 && canShootNow && !isAnimatingShot
   );
 
+  // Keylor tactical provocation bubble when shooter repeats a corner or aims back at last corner
+  const lastShotAim = kicks.length > 0 ? kicks[kicks.length - 1].aim : null;
+  const repeatedTwice =
+    kicks.length >= 2 &&
+    kicks[kicks.length - 1].aim === kicks[kicks.length - 2].aim;
+  const keylorTauntText =
+    difficulty === 1 && canShootNow && !isAnimatingShot && !isShooting
+      ? repeatedTwice
+        ? "¡Ya te leí esa esquina!"
+        : showAimOverlay && lastShotAim !== null && activeAim === lastShotAim
+          ? "¿Otra vez al mismo palo?"
+          : null
+      : null;
+
   return (
     <div className="flash-stage-wrap" style={stageShakeStyle}>
       {isSlowMoReplay ? (
@@ -745,18 +795,32 @@ export function PitchArena({
       >
         <defs>
           <linearGradient id="stadium-sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#102a6b" />
-            <stop offset="62%" stopColor="#1d4ed8" />
-            <stop offset="100%" stopColor="#f59e0b" />
+            <stop offset="0%" stopColor={sunsetMode ? "#311042" : "#102a6b"} />
+            <stop offset="56%" stopColor={sunsetMode ? "#9a3412" : "#1d4ed8"} />
+            <stop offset="100%" stopColor={sunsetMode ? "#fb923c" : "#f59e0b"} />
           </linearGradient>
 
           <linearGradient id="flood-beam-left" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="rgba(254, 249, 195, 0.38)" />
+            <stop
+              offset="0%"
+              stopColor={
+                sunsetMode
+                  ? "rgba(253, 186, 116, 0.42)"
+                  : "rgba(254, 249, 195, 0.38)"
+              }
+            />
             <stop offset="100%" stopColor="rgba(254, 249, 195, 0)" />
           </linearGradient>
 
           <linearGradient id="flood-beam-right" x1="1" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="rgba(254, 249, 195, 0.38)" />
+            <stop
+              offset="0%"
+              stopColor={
+                sunsetMode
+                  ? "rgba(253, 186, 116, 0.42)"
+                  : "rgba(254, 249, 195, 0.38)"
+              }
+            />
             <stop offset="100%" stopColor="rgba(254, 249, 195, 0)" />
           </linearGradient>
 
@@ -2028,6 +2092,107 @@ export function PitchArena({
               letterSpacing="0.5"
             >
               ARRASTRÁ EL BALÓN AL ARCO
+            </text>
+            {/* First-time animated swipe arc toward top-right corner */}
+            {showCoachmark && (
+              <g className="coachmark-swipe-arc" aria-hidden="true">
+                <path
+                  d="M 568 498 Q 668 354 736 198"
+                  fill="none"
+                  stroke="#fde047"
+                  strokeWidth="3.5"
+                  strokeDasharray="10 8"
+                  strokeLinecap="round"
+                  opacity="0.88"
+                />
+                <circle
+                  cx="744"
+                  cy="186"
+                  r="14"
+                  fill="rgba(250, 204, 21, 0.28)"
+                  stroke="#fde047"
+                  strokeWidth="2.5"
+                />
+              </g>
+            )}
+          </g>
+        )}
+
+        {/* Tactical Net Heatmap Markers (shows prior kicks in the current shootout) */}
+        {kicks.length > 0 && !isAnimatingShot && (
+          <g className="tactical-net-heatmap" aria-hidden="true">
+            {kicks.map((k, idx) => {
+              const target = GOAL_TARGETS[k.aim as AimZone] ?? GOAL_TARGETS[2];
+              const jitterX = ((idx % 3) - 1) * 14;
+              const jitterY = idx >= 3 ? 14 : -6;
+              const mx = target.x + jitterX;
+              const my =
+                (k.power === 1 ? target.yBlast : target.yPlaced) + jitterY;
+              const fill =
+                k.outcome === 0
+                  ? "#22c55e"
+                  : k.outcome === 2
+                    ? "#facc15"
+                    : "#e11d48";
+              const textCol = k.outcome === 2 ? "#0f172a" : "#ffffff";
+              return (
+                <g key={k.kick_number} opacity="0.88">
+                  <circle
+                    cx={mx}
+                    cy={my}
+                    r="11"
+                    fill={fill}
+                    stroke="#0f172a"
+                    strokeWidth="2.2"
+                  />
+                  <text
+                    x={mx}
+                    y={my + 4}
+                    textAnchor="middle"
+                    fill={textCol}
+                    fontFamily="Barlow Condensed, sans-serif"
+                    fontWeight="800"
+                    fontSize="13"
+                  >
+                    {k.kick_number}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        )}
+
+        {/* Keylor Tactical Provocation Bubble */}
+        {keylorTauntText && (
+          <g className="keylor-taunt-bubble" aria-hidden="true">
+            <rect
+              x="448"
+              y="148"
+              width="224"
+              height="32"
+              rx="16"
+              fill="#facc15"
+              stroke="#0f172a"
+              strokeWidth="3"
+            />
+            <polygon
+              points="552,180 568,180 560,192"
+              fill="#facc15"
+              stroke="#0f172a"
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+            />
+            <text
+              x="560"
+              y="169"
+              textAnchor="middle"
+              fill="#0f172a"
+              fontFamily="Barlow Condensed, sans-serif"
+              fontWeight="800"
+              fontSize="16"
+              letterSpacing="0.3"
+            >
+              {keylorTauntText}
             </text>
           </g>
         )}

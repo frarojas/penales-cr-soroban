@@ -13,15 +13,19 @@ import {
   type RawActiveSeries,
   type RawDuelMatch,
   type RawGlobalStats,
+  type RawKeeperDuel,
   type RawKickResult,
   type RawLastRecap,
   type RawLeaderboardEntry,
   type RawPlayerCareer,
+  type RawSeasonChampion,
+  type RawSeasonInfo,
   type RawSettleSummary,
   type ShotPowerMode,
 } from "./penalesMeta.ts";
 
 export {
+  AIM_ZONE_LABELS,
   BADGE_CATALOG,
   CONTRACT_ID,
   EXPLORER_CONTRACT_URL,
@@ -32,11 +36,17 @@ export {
   STROOPS_PER_XLM,
   TESTNET_HORIZON_URL,
   TESTNET_RPC_URL,
+  buildKeeperDuelPreimage,
   buildNicknameMap,
+  bytesToHex,
+  computeKeeperDuelCommitHash,
   countUnlockedBadges,
   formatPlayerLabel,
   formatPosterFilename,
+  hexToBytes,
+  loadKeeperDuelSecret,
   resolveActivityHeadline,
+  saveKeeperDuelSecret,
   shortenAddress,
   stroopsToXlm,
   xlmToStroops,
@@ -47,13 +57,17 @@ export {
   type RawActiveSeries,
   type RawDuelMatch,
   type RawGlobalStats,
+  type RawKeeperDuel,
   type RawKickRecord,
   type RawKickResult,
   type RawLastRecap,
   type RawLeaderboardEntry,
   type RawPlayerCareer,
+  type RawSeasonChampion,
+  type RawSeasonInfo,
   type RawSettleSummary,
   type ShotPowerMode,
+  type StoredKeeperDuelSecret,
 } from "./penalesMeta.ts";
 
 interface PenalesContractMethods {
@@ -132,6 +146,49 @@ interface PenalesContractMethods {
   get_open_duels: (
     options?: contract.MethodOptions
   ) => Promise<contract.AssembledTransaction<RawDuelMatch[]>>;
+  create_keeper_duel: (
+    args: { shooter: string; stake: bigint; commit_hash: Uint8Array },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawKeeperDuel>>;
+  accept_keeper_duel: (
+    args: { keeper: string; kduel_id: bigint; dives: number[] },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawKeeperDuel>>;
+  reveal_keeper_duel: (
+    args: {
+      shooter: string;
+      kduel_id: bigint;
+      aims: number[];
+      powers: number[];
+      salt: Uint8Array;
+    },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawKeeperDuel>>;
+  cancel_keeper_duel: (
+    args: { shooter: string; kduel_id: bigint },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawKeeperDuel>>;
+  claim_keeper_duel_timeout: (
+    args: { keeper: string; kduel_id: bigint },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawKeeperDuel>>;
+  get_keeper_duel: (
+    args: { kduel_id: bigint },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawKeeperDuel | undefined>>;
+  get_open_keeper_duels: (
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawKeeperDuel[]>>;
+  advance_season: (
+    args: { caller: string },
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawSeasonChampion>>;
+  get_season_info: (
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawSeasonInfo>>;
+  get_hall_of_fame: (
+    options?: contract.MethodOptions
+  ) => Promise<contract.AssembledTransaction<RawSeasonChampion[]>>;
 }
 
 // Helpers re-exported from ./penalesMeta.ts above.
@@ -152,6 +209,11 @@ const CONTRACT_ERROR_MESSAGES: Record<number, string> = {
   13: "Este duelo ya no puede cancelarse porque un retador ya lo aceptó o terminó.",
   14: "Solo el creador del duelo puede realizar esta acción.",
   15: "El apodo debe tener entre 2 y 16 caracteres.",
+  16: "La revelación no coincide con el hash SHA-256 comprometido en cadena.",
+  17: "Debés elegir exactamente 5 vuelos válidos del portero (zonas 0 a 4).",
+  18: "Todavía no ha vencido el plazo de 24h para que el pateador revele sus tiros.",
+  19: "La Copa Pura Vida actual todavía está en curso.",
+  20: "Aún no hay jugadores en el Top 5 para coronar campeón de temporada.",
 };
 
 function mapContractError(errVal: unknown): Error {
@@ -197,7 +259,7 @@ function unwrapContractResult<T>(res: unknown): T {
 // =========================================================
 
 function sessionStorageKey(player: string): string {
-  return `penales_cr_session_v4_${player}`;
+  return `penales_cr_session_v5_${player}`;
 }
 
 export function getStoredSessionPublicKey(player: string): string | null {
@@ -266,16 +328,25 @@ async function getClient(
 
 export async function fetchArenaOverview() {
   const client = await getClient();
-  const [globalTx, boardTx, openDuelsTx] = await Promise.all([
-    client.get_global_state(),
-    client.get_leaderboard(),
-    client.get_open_duels(),
-  ]);
+  const [globalTx, boardTx, openDuelsTx, openKDuelsTx, seasonTx, hofTx] =
+    await Promise.all([
+      client.get_global_state(),
+      client.get_leaderboard(),
+      client.get_open_duels(),
+      client.get_open_keeper_duels(),
+      client.get_season_info(),
+      client.get_hall_of_fame(),
+    ]);
   const global = unwrapContractResult<RawGlobalStats>(globalTx.result);
   const leaderboard =
     unwrapContractResult<RawLeaderboardEntry[]>(boardTx.result) ?? [];
   const openDuels =
     unwrapContractResult<RawDuelMatch[]>(openDuelsTx.result) ?? [];
+  const openKeeperDuels =
+    unwrapContractResult<RawKeeperDuel[]>(openKDuelsTx.result) ?? [];
+  const season = unwrapContractResult<RawSeasonInfo>(seasonTx.result);
+  const hallOfFame =
+    unwrapContractResult<RawSeasonChampion[]>(hofTx.result) ?? [];
   return {
     totalSeries: Number(global.total_series),
     totalKicks: Number(global.total_kicks),
@@ -285,6 +356,9 @@ export async function fetchArenaOverview() {
     duelEscrowXlm: stroopsToXlm(global.duel_escrow),
     entryFeeXlm: stroopsToXlm(global.entry_fee),
     openDuels,
+    openKeeperDuels,
+    season,
+    hallOfFame,
     leaderboard: leaderboard.map((item) => ({
       player: item.player,
       nickname: item.nickname || "",
@@ -379,6 +453,106 @@ export async function fetchDuel(
   const tx = await client.get_duel({ duel_id: BigInt(duelId) });
   const duel = unwrapContractResult<RawDuelMatch | undefined>(tx.result);
   return duel ?? null;
+}
+
+export async function fetchKeeperDuel(
+  kduelId: bigint | number
+): Promise<RawKeeperDuel | null> {
+  const client = await getClient();
+  const tx = await client.get_keeper_duel({ kduel_id: BigInt(kduelId) });
+  const kduel = unwrapContractResult<RawKeeperDuel | undefined>(tx.result);
+  return kduel ?? null;
+}
+
+export async function createKeeperDuelTx(
+  shooter: string,
+  stakeXlm: number,
+  commitHash: Uint8Array,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ kduel: RawKeeperDuel; txHash: string }> {
+  const client = await getClient(shooter, signTransaction);
+  const tx = await client.create_keeper_duel({
+    shooter,
+    stake: xlmToStroops(stakeXlm),
+    commit_hash: commitHash,
+  });
+  const sent = await tx.signAndSend();
+  return {
+    kduel: unwrapContractResult<RawKeeperDuel>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
+export async function acceptKeeperDuelTx(
+  keeper: string,
+  kduelId: bigint | number,
+  dives: number[],
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ kduel: RawKeeperDuel; txHash: string }> {
+  const client = await getClient(keeper, signTransaction);
+  const tx = await client.accept_keeper_duel({
+    keeper,
+    kduel_id: BigInt(kduelId),
+    dives,
+  });
+  const sent = await tx.signAndSend();
+  return {
+    kduel: unwrapContractResult<RawKeeperDuel>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
+export async function revealKeeperDuelTx(
+  shooter: string,
+  kduelId: bigint | number,
+  aims: number[],
+  powers: number[],
+  salt: Uint8Array,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ kduel: RawKeeperDuel; txHash: string }> {
+  const client = await getClient(shooter, signTransaction);
+  const tx = await client.reveal_keeper_duel({
+    shooter,
+    kduel_id: BigInt(kduelId),
+    aims,
+    powers,
+    salt,
+  });
+  const sent = await tx.signAndSend();
+  return {
+    kduel: unwrapContractResult<RawKeeperDuel>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
+export async function cancelKeeperDuelTx(
+  shooter: string,
+  kduelId: bigint | number,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ kduel: RawKeeperDuel; txHash: string }> {
+  const client = await getClient(shooter, signTransaction);
+  const tx = await client.cancel_keeper_duel({
+    shooter,
+    kduel_id: BigInt(kduelId),
+  });
+  const sent = await tx.signAndSend();
+  return {
+    kduel: unwrapContractResult<RawKeeperDuel>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
+}
+
+export async function advanceSeasonTx(
+  caller: string,
+  signTransaction: contract.ClientOptions["signTransaction"]
+): Promise<{ champion: RawSeasonChampion; txHash: string }> {
+  const client = await getClient(caller, signTransaction);
+  const tx = await client.advance_season({ caller });
+  const sent = await tx.signAndSend();
+  return {
+    champion: unwrapContractResult<RawSeasonChampion>(sent.result),
+    txHash: sent.sendTransactionResponse?.hash ?? "",
+  };
 }
 
 export async function setNicknameTx(

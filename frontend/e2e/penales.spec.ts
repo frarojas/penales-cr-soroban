@@ -18,19 +18,30 @@ test.describe("Tanda de Penales CR v4.1 E2E", () => {
     await page.getByRole("button", { name: /Keylor 1\.5×/i }).click();
     await expect(page.locator("svg.flash-pitch-svg")).toContainText("NAVAS");
 
-    // Toggle Night Rain FX on and verify SVG rain layer appears
+    // Toggle Night Rain FX and Sunset Lighting
     const rainBtn = page.getByRole("button", {
       name: /Activar lluvia nocturna/i,
     });
     await rainBtn.click();
     await expect(page.locator(".stadium-rain-layer")).toBeVisible();
 
-    // Verify below-the-fold Clubhouse sections
+    const sunsetBtn = page.getByRole("button", {
+      name: /Cambiar a atardecer en La Sabana/i,
+    });
+    await sunsetBtn.click();
+    await expect(
+      page.getByRole("button", { name: /Cambiar a noche cerrada/i })
+    ).toBeVisible();
+
+    // Verify below-the-fold Clubhouse sections (including Commit-Reveal Reto Keylor & Season Copa)
     await expect(
       page.getByRole("heading", { name: /Vitrina del Jugador/i })
     ).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: /Goleadores Top 5/i })
+      page.getByRole("heading", { name: /Top 5/i })
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: /Reto Keylor 1v1/i })
     ).toBeVisible();
     await expect(
       page.getByRole("heading", { name: /Lobby de Duelos 1v1 Abiertos/i })
@@ -66,11 +77,12 @@ test.describe("Tanda de Penales CR v4.1 E2E", () => {
       await expect(
         page.locator(".scorebug-balls .ball-bulb").nth(i)
       ).not.toHaveClass(/ball-bulb--pending/, { timeout: 6000 });
-      // Wait cleanly for the shot animation to finish (Replay button reappears when idle)
+      // Wait cleanly for the shot animation to finish (Replay button & tactical net heatmap appear when idle)
       if (i < 4) {
         await expect(page.locator(".btn-stage-replay")).toBeVisible({
           timeout: 6000,
         });
+        await expect(page.locator(".tactical-net-heatmap")).toBeVisible();
       }
     }
 

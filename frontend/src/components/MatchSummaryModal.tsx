@@ -41,6 +41,7 @@ interface MatchSummaryModalProps {
   unlockedBadgesCount?: number;
   onClose: () => void;
   onPlayAgain: () => void;
+  onRequestRematch?: (stakeXlm: number, difficulty: DifficultyMode) => void;
 }
 
 function kickEmoji(outcome: number): string {
@@ -70,6 +71,7 @@ export function MatchSummaryModal({
   unlockedBadgesCount = 0,
   onClose,
   onPlayAgain,
+  onRequestRematch,
 }: MatchSummaryModalProps) {
   const [copiedCard, setCopiedCard] = useState(false);
   const [copiedDuelLink, setCopiedDuelLink] = useState(false);
@@ -361,10 +363,19 @@ export function MatchSummaryModal({
                   )}
               </div>
             </div>
+            {summary.duel.sudden_death_rounds > 0 && (
+              <p className="summary-sd-banner">
+                ⚡ <strong>Muerte Súbita</strong> (
+                {summary.duel.sudden_death_rounds}{" "}
+                {summary.duel.sudden_death_rounds === 1 ? "ronda" : "rondas"}):{" "}
+                {summary.duel.creator_sd_goals} –{" "}
+                {summary.duel.challenger_sd_goals}
+              </p>
+            )}
           </div>
         )}
 
-        {/* Shareable Wordle + PNG Poster + CTA row */}
+        {/* Shareable Wordle + PNG Poster + Rematch / Play Again CTA row */}
         <div className="summary-modal-actions">
           <button
             type="button"
@@ -392,17 +403,34 @@ export function MatchSummaryModal({
             <span>{downloadedPng ? "¡PNG listo!" : "Descargar PNG"}</span>
           </button>
 
-          <button
-            type="button"
-            className="btn-concrete-action"
-            onClick={() => {
-              onClose();
-              onPlayAgain();
-            }}
-          >
-            <RotateCcw size={16} strokeWidth={2.2} aria-hidden="true" />
-            <span>Jugar otra</span>
-          </button>
+          {duelCompleted && summary.duel && onRequestRematch ? (
+            <button
+              type="button"
+              className="btn-concrete-action"
+              onClick={() => {
+                onClose();
+                onRequestRematch(
+                  stroopsToXlm(summary.duel!.stake),
+                  (summary.duel!.difficulty === 1 ? 1 : 0) as DifficultyMode
+                );
+              }}
+            >
+              <Swords size={16} strokeWidth={2.2} aria-hidden="true" />
+              <span>Pedir Revancha</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-concrete-action"
+              onClick={() => {
+                onClose();
+                onPlayAgain();
+              }}
+            >
+              <RotateCcw size={16} strokeWidth={2.2} aria-hidden="true" />
+              <span>Jugar otra</span>
+            </button>
+          )}
         </div>
 
         {summary.txHash && (

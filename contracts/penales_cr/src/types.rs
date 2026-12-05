@@ -1,10 +1,10 @@
-use soroban_sdk::{contracterror, contracttype, Address, String, Vec};
+use soroban_sdk::{contracterror, contracttype, Address, BytesN, String, Vec};
 
 pub const BADGE_FIRST_WIN: u32 = 1 << 0; // Ganar tanda (>= 3 goles)
 pub const BADGE_PERFECT_FIVE: u32 = 1 << 1; // 5/5 Oro Perfecto
 pub const BADGE_KEYLOR_SLAYER: u32 = 1 << 2; // Ganar tanda en Modo Keylor
 pub const BADGE_PANENKA_ICE: u32 = 1 << 3; // Anotar gol Panenka al centro
-pub const BADGE_DUEL_CHAMP: u32 = 1 << 4; // Ganar un Duelo 1v1 on-chain
+pub const BADGE_DUEL_CHAMP: u32 = 1 << 4; // Ganar un Duelo 1v1 o Reto Keylor on-chain
 pub const BADGE_POT_WINNER: u32 = 1 << 5; // Cobrar premio XLM del Pozo
 
 #[contracterror]
@@ -26,6 +26,11 @@ pub enum Error {
     DuelNotCancellable = 13,
     Unauthorized = 14,
     InvalidNickname = 15,
+    InvalidCommitReveal = 16,
+    InvalidKeeperDives = 17,
+    RevealTimeoutNotReached = 18,
+    SeasonNotEnded = 19,
+    NoSeasonChampion = 20,
 }
 
 /// 5 real target zones on the goalmouth:
@@ -121,6 +126,17 @@ pub enum DuelStatus {
     ChallengerPlaying = 2,
     Completed = 3,
     Cancelled = 4,
+}
+
+/// Lifecycle state of a Commit-Reveal 1v1 Shooter-vs-Human-Keeper duel (`temporary()` storage).
+/// 0 = WaitingKeeper, 1 = WaitingReveal, 2 = Resolved, 3 = Cancelled
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum KeeperDuelStatus {
+    WaitingKeeper = 0,
+    WaitingReveal = 1,
+    Resolved = 2,
+    Cancelled = 3,
 }
 
 #[contracttype]
@@ -234,10 +250,53 @@ pub struct DuelMatch {
     pub challenger_goals: u32,
     pub challenger_score: u32,
     pub challenger_kicks: Vec<KickRecord>,
+    pub sudden_death_rounds: u32,
+    pub creator_sd_goals: u32,
+    pub challenger_sd_goals: u32,
     pub winner: Option<Address>,
     pub is_tie: bool,
     pub created_ledger: u32,
     pub resolved_ledger: u32,
+}
+
+/// Commit-Reveal 1v1 PvP where the challenger plays as the human goalkeeper ("¡Atajá vos como Keylor!").
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct KeeperDuel {
+    pub kduel_id: u64,
+    pub shooter: Address,
+    pub keeper: Option<Address>,
+    pub stake: i128,
+    pub commit_hash: BytesN<32>,
+    pub status: u32,
+    pub keeper_dives: Vec<u32>,
+    pub kicks: Vec<KickRecord>,
+    pub shooter_goals: u32,
+    pub keeper_saves: u32,
+    pub winner: Option<Address>,
+    pub created_ledger: u32,
+    pub reveal_deadline_ledger: u32,
+    pub resolved_ledger: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SeasonInfo {
+    pub season_id: u32,
+    pub started_ledger: u32,
+    pub ends_ledger: u32,
+    pub series_count: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SeasonChampion {
+    pub season_id: u32,
+    pub champion: Address,
+    pub nickname: String,
+    pub best_score: u32,
+    pub prize_awarded: i128,
+    pub closed_ledger: u32,
 }
 
 #[contracttype]

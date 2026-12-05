@@ -20,5 +20,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Run Soroban contract test suite (27 tests)
+      - name: Run Soroban contract test suite (31 tests)
         run: cargo test

@@ -6,10 +6,12 @@ import {
   CloudRain,
   ExternalLink,
   Flame,
+  Moon,
   Play,
   RotateCcw,
   Shield,
   Sparkles,
+  Sun,
   Swords,
   Trophy,
   Users,
@@ -19,9 +21,14 @@ import {
 } from "lucide-react";
 import {
   buildNicknameMap,
+  bytesToHex,
+  computeKeeperDuelCommitHash,
   countUnlockedBadges,
   EXPLORER_CONTRACT_URL,
   formatPlayerLabel,
+  hexToBytes,
+  loadKeeperDuelSecret,
+  saveKeeperDuelSecret,
   shortenAddress,
   STELLAR_LAB_URL,
   stroopsToXlm,
@@ -30,9 +37,12 @@ import {
   type OnChainActivityItem,
   type RawActiveSeries,
   type RawDuelMatch,
+  type RawKeeperDuel,
   type RawKickRecord,
   type RawLastRecap,
   type RawPlayerCareer,
+  type RawSeasonChampion,
+  type RawSeasonInfo,
   type ShotPowerMode,
 } from "./lib/penalesMeta";
 import type { LiveTtlSnapshot } from "./lib/ttlInspector";
@@ -83,6 +93,7 @@ import {
   type LeaderboardRow,
 } from "./components/CareerAndLeaderboard";
 import { LiveClubhouseFeed } from "./components/LiveClubhouseFeed";
+import { KeeperDuelSection } from "./components/KeeperDuelSection";
 import {
   MatchSummaryModal,
   type MatchSummaryData,
@@ -226,6 +237,18 @@ function readDuelIdFromUrl(): bigint | null {
   }
 }
 
+function readKeeperDuelIdFromUrl(): bigint | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("kduel");
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  try {
+    const val = BigInt(raw);
+    return val > 0n ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const wallet = useStellarWallet();
   const sessionKpRef = useRef<
@@ -250,6 +273,13 @@ export function App() {
   const [nightRain, setNightRain] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("penales_cr_rain") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [sunsetMode, setSunsetMode] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("penales_cr_sunset") === "1";
     } catch {
       return false;
     }
@@ -287,6 +317,14 @@ export function App() {
   const [totalGoals, setTotalGoals] = useState<number | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
   const [openDuels, setOpenDuels] = useState<RawDuelMatch[]>([]);
+  const [openKeeperDuels, setOpenKeeperDuels] = useState<RawKeeperDuel[]>([]);
+  const [activeKeeperDuel, setActiveKeeperDuel] =
+    useState<RawKeeperDuel | null>(null);
+  const [urlKeeperDuelId, setUrlKeeperDuelId] = useState<bigint | null>(() =>
+    readKeeperDuelIdFromUrl()
+  );
+  const [season, setSeason] = useState<RawSeasonInfo | null>(null);
+  const [hallOfFame, setHallOfFame] = useState<RawSeasonChampion[]>([]);
   const [activityItems, setActivityItems] = useState<OnChainActivityItem[]>([]);
   const [nicknameMap, setNicknameMap] = useState<Record<string, string>>({});
   const [localSessionPubKey, setLocalSessionPubKey] = useState<string | null>(
@@ -399,6 +437,18 @@ export function App() {
     });
   };
 
+  const toggleSunsetMode = () => {
+    setSunsetMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem("penales_cr_sunset", next ? "1" : "0");
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  };
+
   const refreshFeed = useCallback(async () => {
     setIsLoadingFeed(true);
     try {
@@ -423,9 +473,14 @@ export function App() {
   }, []);
 
   const refreshAll = useCallback(
-    async (playerAddr?: string | null, duelToLoad?: bigint | null) => {
+    async (
+      playerAddr?: string | null,
+      duelToLoad?: bigint | null,
+      keeperDuelToLoad?: bigint | null
+    ) => {
       const addr = playerAddr ?? wallet.address;
       const targetDuelId = duelToLoad ?? urlDuelId;
+      const targetKDuelId = keeperDuelToLoad ?? urlKeeperDuelId;
       setIsLoadingTtl(true);
       setIsLoadingFeed(true);
       try {
@@ -435,27 +490,37 @@ export function App() {
           loadActivityMod(),
         ]);
 
-        const [arena, ttl, fetchedDuel, recentEvents] = await Promise.all([
-          contractMod.fetchArenaOverview(),
-          ttlMod.inspectContractTtls(addr),
-          targetDuelId
-            ? contractMod.fetchDuel(targetDuelId).catch(() => null)
-            : Promise.resolve(null),
-          activityMod
-            .fetchRecentOnChainActivity(8)
-            .catch(() => [] as OnChainActivityItem[]),
-        ]);
+        const [arena, ttl, fetchedDuel, fetchedKDuel, recentEvents] =
+          await Promise.all([
+            contractMod.fetchArenaOverview(),
+            ttlMod.inspectContractTtls(addr),
+            targetDuelId
+              ? contractMod.fetchDuel(targetDuelId).catch(() => null)
+              : Promise.resolve(null),
+            targetKDuelId
+              ? contractMod.fetchKeeperDuel(targetKDuelId).catch(() => null)
+              : Promise.resolve(null),
+            activityMod
+              .fetchRecentOnChainActivity(8)
+              .catch(() => [] as OnChainActivityItem[]),
+          ]);
         setPrizePotXlm(arena.prizePotXlm);
         setEntryFeeXlm(arena.entryFeeXlm);
         setTotalSeries(arena.totalSeries);
         setTotalGoals(arena.totalGoals);
         setLeaderboard(arena.leaderboard);
         setOpenDuels(arena.openDuels);
+        setOpenKeeperDuels(arena.openKeeperDuels);
+        setSeason(arena.season);
+        setHallOfFame(arena.hallOfFame);
         setActivityItems(recentEvents);
         setOverviewLoaded(true);
         setTtlSnapshot(ttl);
         if (fetchedDuel) {
           setActiveDuel(fetchedDuel);
+        }
+        if (fetchedKDuel) {
+          setActiveKeeperDuel(fetchedKDuel);
         }
 
         const baseNickMap = buildNicknameMap(arena.leaderboard);
@@ -464,9 +529,17 @@ export function App() {
           addrPool.push(d.creator);
           if (d.challenger) addrPool.push(d.challenger);
         }
+        for (const kd of arena.openKeeperDuels) {
+          addrPool.push(kd.shooter);
+          if (kd.keeper) addrPool.push(kd.keeper);
+        }
         if (fetchedDuel) {
           addrPool.push(fetchedDuel.creator);
           if (fetchedDuel.challenger) addrPool.push(fetchedDuel.challenger);
+        }
+        if (fetchedKDuel) {
+          addrPool.push(fetchedKDuel.shooter);
+          if (fetchedKDuel.keeper) addrPool.push(fetchedKDuel.keeper);
         }
         for (const ev of recentEvents) {
           if (ev.actorAddress) addrPool.push(ev.actorAddress);
@@ -547,7 +620,7 @@ export function App() {
         setIsLoadingFeed(false);
       }
     },
-    [wallet.address, urlDuelId]
+    [wallet.address, urlDuelId, urlKeeperDuelId]
   );
 
   useEffect(() => {
@@ -1130,6 +1203,236 @@ export function App() {
     void handleAcceptDuel(duel);
   };
 
+  const handleRequestRematch = (
+    stakeXlm: number,
+    rematchDifficulty: DifficultyMode
+  ) => {
+    setActiveDuel(null);
+    setUrlDuelId(null);
+    setRecentFinishedSnap(null);
+    setDuelStakeXlm(stakeXlm);
+    setDifficulty(rematchDifficulty);
+    setArenaMode("duel");
+    if (typeof window !== "undefined") {
+      const u = new URL(window.location.href);
+      u.searchParams.delete("duel");
+      window.history.replaceState({}, "", u.toString());
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    setNotice({
+      kind: "success",
+      text: `¡Revancha lista (${stakeXlm === 0 ? "Amistoso" : `${stakeXlm} XLM`} · ${rematchDifficulty === 1 ? "Modo Keylor 1.5×" : "Mejenga"})! Tocá "Crear Duelo 1v1" abajo para abrir la nueva serie.`,
+    });
+  };
+
+  const handleCreateKeeperDuel = async (
+    aims: AimZone[],
+    powers: ShotPowerMode[],
+    stakeXlm: number
+  ) => {
+    unlockStadiumAudio();
+    if (!wallet.address) {
+      await wallet.connect();
+      return;
+    }
+    if (busyOp) return;
+    setBusyOp("kduel-create");
+    setNotice(null);
+    try {
+      const salt = new Uint8Array(16);
+      globalThis.crypto.getRandomValues(salt);
+      const commitHash = await computeKeeperDuelCommitHash(aims, powers, salt);
+      const contractMod = await loadContractMod();
+      const { kduel, txHash } = await contractMod.createKeeperDuelTx(
+        wallet.address,
+        stakeXlm,
+        commitHash,
+        wallet.signTransaction
+      );
+      saveKeeperDuelSecret({
+        kduelId: String(kduel.kduel_id),
+        shooter: wallet.address,
+        aims,
+        powers,
+        saltHex: bytesToHex(salt),
+      });
+      setActiveKeeperDuel(kduel);
+      setUrlKeeperDuelId(kduel.kduel_id);
+      if (typeof window !== "undefined") {
+        const u = new URL(window.location.href);
+        u.searchParams.delete("duel");
+        u.searchParams.set("kduel", String(kduel.kduel_id));
+        window.history.replaceState({}, "", u.toString());
+      }
+      await refreshAll(wallet.address, null, kduel.kduel_id);
+      setNotice({
+        kind: "success",
+        text: `¡Reto Keylor #${String(kduel.kduel_id)} sellado con SHA-256 en Soroban! Compartí el enlace ?kduel=${String(kduel.kduel_id)} para que un amigo intente atajarte.`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo sellar el Reto Keylor.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleAcceptKeeperDuel = async (
+    kduel: RawKeeperDuel,
+    dives: AimZone[]
+  ) => {
+    unlockStadiumAudio();
+    if (!wallet.address) {
+      await wallet.connect();
+      return;
+    }
+    if (busyOp) return;
+    setBusyOp("kduel-accept");
+    setNotice(null);
+    try {
+      const contractMod = await loadContractMod();
+      const { kduel: updated, txHash } = await contractMod.acceptKeeperDuelTx(
+        wallet.address,
+        kduel.kduel_id,
+        dives,
+        wallet.signTransaction
+      );
+      setActiveKeeperDuel(updated);
+      setUrlKeeperDuelId(updated.kduel_id);
+      await refreshAll(wallet.address, null, updated.kduel_id);
+      setNotice({
+        kind: "success",
+        text: `¡Tus 5 vuelos como Keylor quedaron grabados en el Reto #${String(updated.kduel_id)}! Ahora el pateador debe revelar su hash SHA-256.`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudieron guardar tus 5 atajadas.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleRevealKeeperDuel = async (kduelId: bigint) => {
+    unlockStadiumAudio();
+    if (!wallet.address || busyOp) return;
+    const secret = loadKeeperDuelSecret(kduelId);
+    if (!secret) {
+      setNotice({
+        kind: "error",
+        text: "No encontramos el secreto local para revelar este Reto Keylor en este navegador.",
+      });
+      return;
+    }
+    setBusyOp("kduel-reveal");
+    setNotice(null);
+    try {
+      const contractMod = await loadContractMod();
+      const { kduel: resolved, txHash } = await contractMod.revealKeeperDuelTx(
+        wallet.address,
+        kduelId,
+        secret.aims,
+        secret.powers,
+        hexToBytes(secret.saltHex),
+        wallet.signTransaction
+      );
+      setActiveKeeperDuel(resolved);
+      await refreshAll(wallet.address, null, kduelId);
+      setNotice({
+        kind: "success",
+        text: `¡Hash SHA-256 verificado! Reto Keylor #${String(kduelId)} resuelto: ${resolved.shooter_goals} goles vs ${resolved.keeper_saves} atajadas.`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo revelar el Reto Keylor.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleCancelKeeperDuel = async (kduelId: bigint) => {
+    unlockStadiumAudio();
+    if (!wallet.address || busyOp) return;
+    setBusyOp("kduel-cancel");
+    setNotice(null);
+    try {
+      const contractMod = await loadContractMod();
+      const { kduel: cancelled, txHash } = await contractMod.cancelKeeperDuelTx(
+        wallet.address,
+        kduelId,
+        wallet.signTransaction
+      );
+      setActiveKeeperDuel(cancelled);
+      await refreshAll(wallet.address, null, kduelId);
+      setNotice({
+        kind: "success",
+        text: `Reto Keylor #${String(kduelId)} cancelado y apuesta devuelta.`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo cancelar el Reto Keylor.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
+  const handleAdvanceSeason = async () => {
+    unlockStadiumAudio();
+    if (!wallet.address) {
+      await wallet.connect();
+      return;
+    }
+    if (busyOp) return;
+    setBusyOp("season");
+    setNotice(null);
+    try {
+      const contractMod = await loadContractMod();
+      const { champion, txHash } = await contractMod.advanceSeasonTx(
+        wallet.address,
+        wallet.signTransaction
+      );
+      await refreshAll(wallet.address);
+      setNotice({
+        kind: "success",
+        text: `¡Copa Pura Vida #${champion.season_id} cerrada! Campeón: ${champion.nickname || shortenAddress(champion.champion, 4, 4)} (+${stroopsToXlm(champion.prize_awarded).toFixed(2)} XLM).`,
+        txHash,
+      });
+    } catch (err) {
+      setNotice({
+        kind: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "No se pudo cerrar la temporada actual.",
+      });
+    } finally {
+      setBusyOp(null);
+    }
+  };
+
   const isWarmupActive = arenaMode === "warmup" && !activeSeries;
   const displayedDifficulty: DifficultyMode = activeSeries
     ? ((activeSeries.difficulty === 1 ? 1 : 0) as DifficultyMode)
@@ -1306,6 +1609,31 @@ export function App() {
             <button
               type="button"
               className={`btn-cluster-icon${
+                sunsetMode ? " btn-cluster-icon--active" : ""
+              }`}
+              onClick={toggleSunsetMode}
+              aria-pressed={sunsetMode}
+              aria-label={
+                sunsetMode
+                  ? "Cambiar a noche cerrada en el estadio"
+                  : "Cambiar a atardecer en La Sabana"
+              }
+              title={
+                sunsetMode
+                  ? "Iluminación: Atardecer en La Sabana"
+                  : "Iluminación: Noche Cerrada"
+              }
+            >
+              {sunsetMode ? (
+                <Sun size={17} strokeWidth={2.2} aria-hidden="true" />
+              ) : (
+                <Moon size={17} strokeWidth={2.2} aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`btn-cluster-icon${
                 nightRain ? " btn-cluster-icon--active" : ""
               }`}
               onClick={toggleNightRain}
@@ -1469,6 +1797,7 @@ export function App() {
           shotSeq={shotSeq}
           muted={muted}
           nightRain={nightRain}
+          sunsetMode={sunsetMode}
           prizePotXlm={prizePotXlm}
           statusPrompt={statusPrompt}
         />
@@ -1798,14 +2127,32 @@ export function App() {
             career={career}
             lastRecap={lastRecap}
             leaderboard={leaderboard}
+            season={season}
+            hallOfFame={hallOfFame}
+            latestLedger={ttlSnapshot?.latestLedger ?? null}
             overviewLoaded={overviewLoaded}
             totalSeries={totalSeries}
             totalGoals={totalGoals}
             isSeedingPot={busyOp === "seed"}
             isSavingNickname={busyOp === "nickname"}
+            isAdvancingSeason={busyOp === "season"}
             onSeedPot={() => void handleSeedPot()}
             onSaveNickname={(nick) => void handleSetNickname(nick)}
+            onAdvanceSeason={() => void handleAdvanceSeason()}
             onConnectWallet={() => void wallet.connect()}
+          />
+
+          <KeeperDuelSection
+            walletAddress={wallet.address}
+            openKeeperDuels={openKeeperDuels}
+            activeKeeperDuel={activeKeeperDuel}
+            nicknameMap={nicknameMap}
+            isBusy={Boolean(busyOp)}
+            onCreateKeeperDuel={(a, p, s) => void handleCreateKeeperDuel(a, p, s)}
+            onAcceptKeeperDuel={(kd, d) => void handleAcceptKeeperDuel(kd, d)}
+            onRevealKeeperDuel={(id) => void handleRevealKeeperDuel(id)}
+            onCancelKeeperDuel={(id) => void handleCancelKeeperDuel(id)}
+            onSelectKeeperDuel={(kd) => setActiveKeeperDuel(kd)}
           />
 
           <LiveClubhouseFeed
@@ -1832,8 +2179,8 @@ export function App() {
         <div className="clubhouse-container clubhouse-footer__inner">
           <span>
             <strong>Tanda de Penales CR</strong> · Juego de penales on-chain en
-            Stellar Soroban Testnet (v4: 5 Zonas · Modo Keylor · Lobby 1v1 ·
-            Logros On-Chain).
+            Stellar Soroban Testnet (v5: Commit-Reveal 1v1 · Muerte Súbita ·
+            Copas · 5 Zonas · PWA Offline).
           </span>
           <nav className="clubhouse-footer__links" aria-label="Enlaces externos">
             <a href={STELLAR_LAB_URL} target="_blank" rel="noreferrer">
@@ -1861,6 +2208,7 @@ export function App() {
         nicknameMap={nicknameMap}
         unlockedBadgesCount={career ? countUnlockedBadges(career.badges) : 0}
         onClose={() => setSummaryModal(null)}
+        onRequestRematch={handleRequestRematch}
         onPlayAgain={() => {
           setRecentFinishedSnap(null);
           if (arenaMode === "warmup") {

@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildKeeperDuelPreimage,
   buildNicknameMap,
+  bytesToHex,
+  computeKeeperDuelCommitHash,
   formatPlayerLabel,
   formatPosterFilename,
+  hexToBytes,
   resolveActivityHeadline,
   shortenAddress,
   type OnChainActivityItem,
@@ -77,4 +81,27 @@ test("formatPosterFilename clamps goal and score values into clean PNG filenames
   assert.equal(formatPosterFilename(3, 355.8), "penales-cr-3de5-355pts.png");
   assert.equal(formatPosterFilename(-2, -10), "penales-cr-0de5-0pts.png");
   assert.equal(formatPosterFilename(9, 1200), "penales-cr-5de5-1200pts.png");
+});
+
+test("buildKeeperDuelPreimage and computeKeeperDuelCommitHash produce exact 26-byte SHA-256 commitments", async () => {
+  const aims = [0, 2, 3, 1, 4];
+  const powers = [0, 1, 0, 1, 0];
+  const salt = new Uint8Array(16).fill(7);
+
+  const preimage = buildKeeperDuelPreimage(aims, powers, salt);
+  assert.equal(preimage.length, 26);
+  assert.deepEqual(Array.from(preimage.slice(0, 10)), [0, 0, 2, 1, 3, 0, 1, 1, 4, 0]);
+  assert.deepEqual(Array.from(preimage.slice(10)), Array(16).fill(7));
+
+  const hashA = await computeKeeperDuelCommitHash(aims, powers, salt);
+  const hashB = await computeKeeperDuelCommitHash(aims, powers, salt);
+  const hashTampered = await computeKeeperDuelCommitHash([4, 2, 3, 1, 4], powers, salt);
+
+  assert.equal(hashA.length, 32);
+  assert.equal(bytesToHex(hashA), bytesToHex(hashB));
+  assert.notEqual(bytesToHex(hashA), bytesToHex(hashTampered));
+  assert.deepEqual(hexToBytes(bytesToHex(salt)), salt);
+
+  assert.throws(() => buildKeeperDuelPreimage([0, 1], powers, salt));
+  assert.throws(() => buildKeeperDuelPreimage(aims, powers, new Uint8Array(8)));
 });

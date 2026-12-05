@@ -1898,8 +1898,8 @@ button:disabled {
   }
 
   .btn-cluster-icon {
-    width: 34px;
-    height: 34px;
+    width: 31px;
+    height: 32px;
   }
 
   .flash-pitch-svg {
@@ -2935,4 +2935,249 @@ button:disabled {
   font-family: monospace;
   font-size: 0.74rem;
   color: var(--color-ink-warm);
+}
+
+/* =========================================================
+   v5 ADDITIONS: COMMIT-REVEAL KEEPER DUEL, SUDDEN DEATH,
+   HALL OF FAME, COACHMARK & KEYLOR TAUNT BUBBLE
+   ========================================================= */
+
+.coachmark-swipe-arc {
+  animation: coachmark-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes coachmark-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.keylor-taunt-bubble {
+  animation: callout-pop 0.25s var(--ease-expo-out);
+}
+
+.summary-sd-banner {
+  margin: 10px 0 0;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background-color: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #78350f;
+  font-size: 0.84rem;
+  text-align: center;
+}
+
+.board-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hof-strip {
+  margin-top: var(--spacing-md);
+  padding-top: var(--spacing-sm);
+  border-top: 1.5px solid var(--color-concrete-border);
+}
+
+.hof-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hof-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  background-color: #fef9c3;
+  border: 1px solid #eab308;
+  color: #713f12;
+  font-size: 0.82rem;
+}
+
+.hof-pill em {
+  font-style: normal;
+  font-weight: 800;
+  color: #14532d;
+}
+
+.clubhouse-keeper-duel {
+  margin-top: var(--spacing-lg);
+  background-color: var(--color-concrete-card);
+  border: 2px solid var(--color-concrete-border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  box-shadow: var(--shadow-concrete);
+}
+
+.kduel-two-col {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 20px;
+  margin-top: var(--spacing-sm);
+}
+
+.kduel-planner,
+.kduel-open-col {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--color-concrete-border);
+  background-color: var(--color-concrete-bg);
+}
+
+.kduel-kicks-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.kduel-kick-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 8px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--color-concrete-border);
+  background-color: var(--color-concrete-card);
+}
+
+.kduel-kick-card__num {
+  font-family: var(--font-condensed);
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: var(--color-ink-warm);
+}
+
+.kduel-select {
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--color-concrete-border);
+  background-color: #ffffff;
+  color: var(--color-ink-strong);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.kduel-pow-toggle {
+  min-height: 32px;
+  padding: 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--color-concrete-border);
+  background-color: var(--color-concrete-surface);
+  color: var(--color-ink-strong);
+  font-family: var(--font-condensed);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.kduel-pow-toggle--blast {
+  background-color: #ffe4e6;
+  border-color: #e11d48;
+  color: #881337;
+}
+
+.kduel-create-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kduel-stake-group {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-concrete-surface);
+  border: 1.5px solid var(--color-concrete-border);
+}
+
+.kduel-stake-btn {
+  min-height: 36px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  border: none;
+  background: transparent;
+  color: var(--color-ink-warm);
+  font-family: var(--font-condensed);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.kduel-stake-btn--active {
+  background-color: var(--color-stadium-navy);
+  color: #ffffff;
+}
+
+.kduel-active-box {
+  margin-bottom: var(--spacing-md);
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 2px solid var(--color-stadium-royal);
+  background-color: #eff6ff;
+}
+
+.kduel-active-box__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.kduel-action-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.kduel-resolved-box {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background-color: #ecfdf5;
+  border: 1.5px solid var(--color-turf-deep);
+}
+
+.activity-feed-row--keeper_duel {
+  border-left-color: var(--color-trophy-amber);
+}
+
+.activity-feed-row--season {
+  border-left-color: #7c3aed;
+}
+
+@media (max-width: 980px) {
+  .kduel-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .clubhouse-keeper-duel {
+    padding: 18px;
+  }
+
+  .kduel-kicks-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

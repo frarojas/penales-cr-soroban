@@ -15,10 +15,10 @@ import {
   xlmToStroops,
 } from "../src/lib/penalesContract.ts";
 
-test("configured v4 Contract ID, Native XLM SAC ID, and read-only source are valid Stellar StrKeys", () => {
+test("configured v5 Contract ID, Native XLM SAC ID, and read-only source are valid Stellar StrKeys", () => {
   assert.equal(
     CONTRACT_ID,
-    "CBISUZG36NJ6NHC3GNWOS3H2FACFGBHYOWOA3XRANN4YDEAPP5OGZTWE"
+    "CCXRGKMPKECXIE7RUJNW4QKREBGNDHKOMAU6Q23IIH7RBCLADCI26NUT"
   );
   assert.equal(StellarSdk.StrKey.isValidContract(CONTRACT_ID), true);
   assert.equal(StellarSdk.StrKey.isValidContract(NATIVE_XLM_SAC_ID), true);
